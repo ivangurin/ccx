@@ -192,3 +192,109 @@ func TestApply_RoleModelsAbsent(t *testing.T) {
 	require.NotContains(t, env, "ANTHROPIC_DEFAULT_HAIKU_MODEL")
 	require.NotContains(t, env, "ANTHROPIC_DEFAULT_SONNET_MODEL")
 }
+
+// subagent — the model-level flag pins CLAUDE_CODE_SUBAGENT_MODEL: the id of
+// the FIRST model in list order carrying it (ids verbatim, the [1m] suffix
+// stays — same as the role pins), independent of the selected model. No
+// subagent model → the key is absent and a leftover dies (ccx-owned). zai is
+// a direct profile — the pin rides the direct path too.
+func TestApply_SubagentModelPin(t *testing.T) {
+	sw, _, sp := newTestSwitcher(t)
+	// a leftover from a provider that had a subagent model dies
+	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(`{
+		"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "leftover"}
+	}`), 0o600))
+	_, err := sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.NotContains(t, settingsEnv(t, sp.Config.SettingsPath()), "CLAUDE_CODE_SUBAGENT_MODEL")
+
+	// first model with the flag wins — earlier in the list beats later
+	p, err := config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	zai := p.Providers.Get("zai")
+	zai.Models[1].Subagent = true
+	zai.Models[0].Subagent = true
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "zai", "")
+	require.NoError(t, err)
+	require.Equal(t, "glm-5.3[1m]", settingsEnv(t, sp.Config.SettingsPath())["CLAUDE_CODE_SUBAGENT_MODEL"])
+}
+
+// adviser — the model-level flag pins the advisorModel settings key to the
+// role alias carried by the FIRST adviser-flagged model, checked in the
+// order fable → opus → sonnet → haiku. The key is NOT ccx-owned: a provider
+// with no adviser model leaves it untouched.
+func TestApply_AdviserModel(t *testing.T) {
+	sw, _, sp := newTestSwitcher(t)
+
+	// sonnet beats haiku: the alias order decides within the winning model
+	p, err := config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	acme := p.Providers.Get("acme")
+	acme.Models[0].Adviser = true
+	acme.Models[0].Sonnet = true
+	acme.Models[0].Haiku = true
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.Equal(t, "sonnet", settingsAdvisorModel(t, sp.Config.SettingsPath()))
+
+	// the first adviser model in list order decides: a later one carrying
+	// fable cannot override it
+	p, err = config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	acme = p.Providers.Get("acme")
+	acme.Models = append(acme.Models, models.Model{ID: "acme-advisor", Label: "Advisor", Adviser: true, Fable: true})
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.Equal(t, "sonnet", settingsAdvisorModel(t, sp.Config.SettingsPath()), "the first adviser model wins the slot")
+}
+
+// adviser without any role flag on the winning model, and a provider with no
+// adviser model at all — both leave advisorModel untouched (existing value
+// survives, an absent one stays absent).
+func TestApply_AdviserModelUntouched(t *testing.T) {
+	sw, _, sp := newTestSwitcher(t)
+	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(`{
+		"advisorModel": "opus"
+	}`), 0o600))
+
+	// acme has no adviser model → untouched
+	_, err := sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.Equal(t, "opus", settingsAdvisorModel(t, sp.Config.SettingsPath()))
+
+	// an adviser model with no role flag → untouched too
+	p, err := config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	p.Providers.Get("acme").Models[0].Adviser = true
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.Equal(t, "opus", settingsAdvisorModel(t, sp.Config.SettingsPath()), "no role flag on the adviser model — nothing to pin")
+}
+
+// ANY adviser-flagged model in the list turns the experimental advisor tool
+// env on — even one carrying no role flag (the env gates the FEATURE,
+// advisorModel pins the ALIAS); no adviser model → the var is wiped
+// (ccx-owned, like the other provider-fact vars).
+func TestApply_AdvisorToolEnv(t *testing.T) {
+	sw, _, sp := newTestSwitcher(t)
+	// a leftover dies when no model carries adviser
+	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(`{
+		"env": {"CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL": "1"}
+	}`), 0o600))
+	_, err := sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.NotContains(t, settingsEnv(t, sp.Config.SettingsPath()), "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL")
+
+	// adviser without a role flag → the env var is still written
+	p, err := config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	p.Providers.Get("acme").Models[0].Adviser = true
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	require.Equal(t, "1", settingsEnv(t, sp.Config.SettingsPath())["CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL"])
+}

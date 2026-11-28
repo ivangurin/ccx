@@ -5,28 +5,20 @@ import (
 	"os"
 	"testing"
 
+	"github.com/ivangurin/ccx/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
-// A switch must be invisible outside the env block and the model pin: blocks
-// keep their order and formatting, the env block keeps its lines (a fresh key
-// is appended at its end) — the file is the user's, not ccx's.
-func TestApply_PreservesSettingsFormatting(t *testing.T) {
+// A switch pretty-prints settings.json (owner decision 2026-11-28 — the old
+// byte-for-byte formatting invariant is superseded): whitespace is normalized
+// to a 2-space indent and a single trailing newline, while CONTENT survives —
+// block/key order and the user's own keys/values are untouched, nothing is
+// re-sorted or re-marshaled.
+func TestApply_PreservesSettingsContent(t *testing.T) {
 	sw, _, sp := newTestSwitcher(t)
 
-	in := `{
-  "permissions": {
-    "allow": ["Bash(npm run test)"]
-  },
-  "env": {
-    "API_TIMEOUT_MS": "3000000",
-    "ANTHROPIC_STALE_KEY": "old"
-  },
-  "model": "old-model",
-  "availableModels": ["old-model"],
-  "enforceAvailableModels": true
-}
-`
+	// deliberately ugly input: minified
+	in := `{"permissions":{"allow":["Bash(npm run test)"]},"env":{"API_TIMEOUT_MS":"3000000","ANTHROPIC_STALE_KEY":"old"},"model":"old-model","availableModels":["old-model"],"enforceAvailableModels":true}`
 	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(in), 0o600))
 
 	_, err := sw.Apply(context.Background(), "acme", "")
@@ -34,10 +26,13 @@ func TestApply_PreservesSettingsFormatting(t *testing.T) {
 
 	// the leftover enforceAvailableModels is wiped; availableModels carries
 	// the FULL provider model list (the fixture's stale ["old-model"] list
-	// is replaced in place)
+	// is replaced in place); the fixture provider carries no flag params —
+	// their env vars stay out of the block
 	want := `{
   "permissions": {
-    "allow": ["Bash(npm run test)"]
+    "allow": [
+      "Bash(npm run test)"
+    ]
   },
   "env": {
     "API_TIMEOUT_MS": "3000000",
@@ -45,17 +40,25 @@ func TestApply_PreservesSettingsFormatting(t *testing.T) {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:4567",
     "ANTHROPIC_DEFAULT_MODEL": "copilot-code-large",
     "ANTHROPIC_MODEL": "copilot-code-large",
-    "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+    "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
   },
   "model": "copilot-code-large",
-  "availableModels": ["copilot-code-large"]
+  "availableModels": [
+    "copilot-code-large"
+  ]
 }
 `
 	got, err := os.ReadFile(sp.Config.SettingsPath())
 	require.NoError(t, err)
 	require.Equal(t, want, string(got))
+
+	// a second switch is formatting-stable: the canonical form is a fixpoint
+	before := string(got)
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	got, err = os.ReadFile(sp.Config.SettingsPath())
+	require.NoError(t, err)
+	require.Equal(t, before, string(got))
 }
 
 // A settings.json left over from the old multi-mapping pin (haiku/sonnet/
@@ -85,10 +88,11 @@ func TestApply_RemovesLegacyPinnedKeys(t *testing.T) {
 	}
 }
 
-// Always-env: three CLAUDE_CODE_* flags are present in every block ccx
-// writes — added at their defaults only when missing. A value the user set
-// by hand survives untouched; a profile extra wins over the default; a wiped
-// stale profile extra falls back to the default again.
+// Always-env: the single CLAUDE_CODE_* flag ccx guarantees on every switch —
+// added only when missing, a value the user set by hand survives untouched.
+// The traffic/teams vars are NOT always-env anymore: they are provider-level
+// facts (disable_nonessential_traffic / experimental_agent_teams) and stay
+// out of the block when the provider carries no flags.
 func TestApply_AlwaysEnvAdded(t *testing.T) {
 	sw, _, sp := newTestSwitcher(t)
 
@@ -96,9 +100,9 @@ func TestApply_AlwaysEnvAdded(t *testing.T) {
 	require.NoError(t, err)
 
 	env := settingsEnv(t, sp.Config.SettingsPath())
-	require.Equal(t, "1", env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
-	require.Equal(t, "1", env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"])
 	require.Equal(t, "0", env["CLAUDE_CODE_AUTO_MODE_SERVER"])
+	require.NotContains(t, env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "the provider carries no flag — the var stays out")
+	require.NotContains(t, env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")
 }
 
 func TestApply_AlwaysEnvNotOverwritten(t *testing.T) {
@@ -114,7 +118,54 @@ func TestApply_AlwaysEnvNotOverwritten(t *testing.T) {
 
 	env := settingsEnv(t, sp.Config.SettingsPath())
 	require.Equal(t, "1", env["CLAUDE_CODE_AUTO_MODE_SERVER"], "the user's own value is not overwritten")
-	require.Equal(t, "1", env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "the missing ones are added")
+}
+
+// disable_nonessential_traffic / experimental_agent_teams — provider-level
+// facts: true pins the env var to "1" (a manual value is overwritten — the
+// key is ccx-owned now); false or absent keeps the key out of the block and
+// wipes an existing value on the next switch (a leftover from the old
+// always-env dies too). Both switch paths write them (acme is the daemon
+// path, zai the direct one).
+func TestApply_ProviderEnvFlags(t *testing.T) {
+	sw, _, sp := newTestSwitcher(t)
+	// manual values left over from the old always-env era
+	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(`{
+		"env": {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "0"}
+	}`), 0o600))
+
+	p, err := config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	zai := p.Providers.Get("zai")
+	zai.DisableNonessentialTraffic = true
+	acme := p.Providers.Get("acme")
+	acme.DisableNonessentialTraffic = true
+	acme.ExperimentalAgentTeams = true
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+
+	// daemon path: the manual "0" is overwritten, the missing team flag added
+	_, err = sw.Apply(context.Background(), "acme", "")
+	require.NoError(t, err)
+	env := settingsEnv(t, sp.Config.SettingsPath())
+	require.Equal(t, "1", env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "ccx owns the key — the manual value dies")
+	require.Equal(t, "1", env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"])
+
+	// direct path writes the flags too
+	_, err = sw.Apply(context.Background(), "zai", "")
+	require.NoError(t, err)
+	env = settingsEnv(t, sp.Config.SettingsPath())
+	require.Equal(t, "1", env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
+	require.NotContains(t, env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "zai carries no teams flag")
+
+	// flags dropped → both keys wiped on the next switch (not add-only)
+	p, err = config.LoadProviders(sp.Config.ProvidersPath())
+	require.NoError(t, err)
+	p.Providers.Get("zai").DisableNonessentialTraffic = false
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	_, err = sw.Apply(context.Background(), "zai", "")
+	require.NoError(t, err)
+	env = settingsEnv(t, sp.Config.SettingsPath())
+	require.NotContains(t, env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+	require.NotContains(t, env, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")
 }
 
 func TestApply_OneTimeBackup(t *testing.T) {

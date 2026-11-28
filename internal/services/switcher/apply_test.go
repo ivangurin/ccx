@@ -157,6 +157,18 @@ func settingsModelSettings(t *testing.T, path string) map[string]modelSettingsEn
 	return s.MS
 }
 
+// settingsAdvisorModel reads the top-level advisorModel settings key (empty
+// when the key is absent).
+func settingsAdvisorModel(t *testing.T, path string) string {
+	t.Helper()
+	var s struct {
+		AdvisorModel string `json:"advisorModel"`
+	}
+	require.NoError(t, jsonfile.ReadJSON(path, &s))
+
+	return s.AdvisorModel
+}
+
 func readState(t *testing.T, path string) models.State {
 	t.Helper()
 	var st models.State

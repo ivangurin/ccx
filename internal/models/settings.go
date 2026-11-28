@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,12 +13,14 @@ import (
 	"github.com/ivangurin/ccx/internal/pkg/jsonpatch"
 )
 
-// Settings is Claude Code's settings.json patched byte-precisely: the file's
-// own text is edited in place (jsonpatch), so everything ccx does not own
-// survives a switch byte-for-byte — key order, indentation, the trailing
-// newline. Fresh env keys land at the end of the env block; a replaced key
-// keeps its line. This goes beyond bash-ccx, whose jq round-trip reformatted
-// the whole file: ccx does not own settings that belong to someone else.
+// Settings is Claude Code's settings.json: the file's own text is edited in
+// place (jsonpatch), so content ccx does not own survives a switch — key
+// order, values, user blocks are never re-sorted or re-marshaled; fresh env
+// keys land at the end of the env block and a replaced key keeps its line.
+// The WHITESPACE is a different story (owner decision 2026-11-28): every
+// switch ends with PrettyPrint — a 2-space indent and one trailing newline,
+// superseding the old byte-for-byte formatting preservation (which was
+// deliberately stricter than bash-ccx's jq round-trip).
 type Settings struct {
 	raw []byte
 }
@@ -149,6 +152,41 @@ func (s *Settings) SetModelSettings(entries map[string]string) error {
 	if s.raw, err = jsonpatch.Set(s.raw, nil, "modelSettings", raw); err != nil {
 		return fmt.Errorf("settings: pinning modelSettings: %w", err)
 	}
+
+	return nil
+}
+
+// SetAdvisorModel pins the advisorModel settings key (the advisor alias:
+// fable/opus/sonnet/haiku). Called only when a provider model qualifies —
+// the first adviser-flagged model carrying a role flag; otherwise the key
+// is NOT touched: unlike modelSettings, advisorModel is not ccx-owned
+// wholesale, an existing value survives a provider without adviser models.
+func (s *Settings) SetAdvisorModel(alias string) error {
+	raw, err := jsonpatch.Set(s.raw, nil, "advisorModel", mustMarshal(alias))
+	if err != nil {
+		return fmt.Errorf("settings: pinning advisorModel: %w", err)
+	}
+	s.raw = raw
+
+	return nil
+}
+
+// PrettyPrint normalizes the file's formatting: a 2-space indent and a single
+// trailing newline. json.Indent rewrites WHITESPACE ONLY — key order, values,
+// string escapes and every ccx-foreign byte of content survive untouched;
+// nothing is re-sorted or re-marshaled. This is the owner-decided formatting
+// policy (2026-11-28) and supersedes the old byte-for-byte whitespace
+// preservation: every switch leaves the file in the canonical pretty form
+// (the canonical form is a fixpoint — re-printing it changes nothing).
+func (s *Settings) PrettyPrint() error {
+	var out bytes.Buffer
+	if err := json.Indent(&out, s.raw, "", "  "); err != nil {
+		return fmt.Errorf("settings: pretty-print: %w", err)
+	}
+	// json.Indent copies the document's own leading/trailing whitespace (the
+	// patcher leaves a trailing newline behind) — the canonical form carries
+	// exactly one: trimmed both ends, then a single '\n'.
+	s.raw = append(bytes.TrimSpace(out.Bytes()), '\n')
 
 	return nil
 }

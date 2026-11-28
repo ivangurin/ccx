@@ -1,11 +1,13 @@
-// Package jsonpatch — byte-precise edits of JSON object entries: a value is
+// Package jsonpatch — surgical edits of JSON object entries: a value is
 // replaced in place, a new key is appended to the end of its object, a key is
 // cut out with its separators. Everything outside the edited entry — key
-// order, indentation, blank lines, the trailing newline — survives
-// byte-for-byte. Unlike a full unmarshal→marshal round-trip (or sjson, which
+// order, values, formatting — survives untouched. Unlike a full
+// unmarshal→marshal round-trip (or sjson, which
 // inserts compactly with a hanging comma), the untouched parts of the file
-// are never reformatted; ccx does not own settings.json, so its edits must
-// be invisible in a diff.
+// are never re-marshaled; ccx does not own settings.json, so its edits must
+// not touch content they do not own. (Whitespace is normalized downstream —
+// models.Settings.PrettyPrint runs after the patching; the patcher itself
+// stays formatting-neutral.)
 //
 // One operation per file: jsonpatch.go (the Entry/Object model + ObjectAt),
 // set.go, delete.go, parse.go (the structural scanner + its skip family).

@@ -47,6 +47,18 @@ type Model struct {
 	Sonnet bool `json:"sonnet,omitempty"`
 	Opus   bool `json:"opus,omitempty"`
 	Fable  bool `json:"fable,omitempty"`
+	// Subagent → CLAUDE_CODE_SUBAGENT_MODEL on switch: THIS model's id
+	// (verbatim) when it is the first subagent-flagged one in the list; no
+	// subagent model → the var is wiped (ccx-owned).
+	Subagent bool `json:"subagent,omitempty"`
+	// Adviser → CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1 when ANY model
+	// in the list carries the flag (the env gates the feature; no adviser
+	// model → the var is wiped, ccx-owned). The FIRST adviser-flagged model
+	// also pins settings.json advisorModel to the role alias it carries
+	// (fable/opus/sonnet/haiku, that order) — an adviser model with no role
+	// flag enables the env but leaves advisorModel untouched (the key is NOT
+	// ccx-owned).
+	Adviser bool `json:"adviser,omitempty"`
 }
 
 // Profile is a single provider. The connection fields sit at the top level
@@ -67,6 +79,13 @@ type Profile struct {
 	AuthToken string `json:"auth_token,omitempty"`
 
 	Models []Model `json:"models"`
+
+	// Provider-level flag facts (optional, default off): a true flag pins the
+	// matching CLAUDE_CODE_* env var to "1" on switch; false or absent keeps
+	// the var out of the env block and wipes an existing value (the keys are
+	// ccx-owned — this replaces the old unconditional always-env pair).
+	DisableNonessentialTraffic bool `json:"disable_nonessential_traffic,omitempty"`
+	ExperimentalAgentTeams     bool `json:"experimental_agent_teams,omitempty"`
 }
 
 // ResolveModelEntry finds a model by id (exact match) and returns the whole

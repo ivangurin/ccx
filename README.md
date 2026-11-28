@@ -191,6 +191,8 @@ the resolved credential is written to Claude Code's `settings.json`.
 | `name` | string | no | — | display name (menus, `ccx list`) |
 | `base_url` | string | for `anthropic` / `openai` | — | upstream URL; `copilot` / `codex` have fixed endpoints and don't use it |
 | `auth_token` | string | for `anthropic` / `openai` | — | the credential — the only one; sent upstream as `Authorization: Bearer`, written to settings.json on switch; may be a whole-value env reference `$NAME` / `${NAME}`; for `copilot` / `codex` any placeholder works (they own the real one) |
+| `disable_nonessential_traffic` | bool | no | `false` | pins `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in settings.json on switch; false/absent → the var is wiped (the key is ccx-owned — a manual value or a leftover from an older ccx dies) |
+| `experimental_agent_teams` | bool | no | `false` | pins `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` on switch; false/absent → the var is wiped |
 | `models` | list | **yes** | — | the provider's models (see below) |
 
 **Model** — `label` is what menus and `ccx list` show, `id` is what
@@ -204,6 +206,8 @@ the resolved credential is written to Claude Code's `settings.json`.
 | `max_context_tokens` | int | no | — | caps the context window Claude Code believes it has (drives the `CLAUDE_CODE_MAX_CONTEXT_TOKENS` env trio); unset → the trio is wiped |
 | `effort` | string | no | — | written verbatim into `modelSettings`.<bare id>`.effortLevel` for every model carrying it (docs: the key accepts `low`/`medium`/`high`/`xhigh`; `max` is session-persistent only — ccx writes what the config says); no effortful models → the whole `modelSettings` key is wiped |
 | `haiku` / `sonnet` / `opus` / `fable` | bool | no | `false` | role flags for the Claude Code `ANTHROPIC_DEFAULT_*_MODEL` family: a set flag pins this model's id into that role's env var (`haiku` also drives Claude Code's background traffic); the first model in the list carrying a role wins, all four may sit on one model; no model carries a role → its var is absent (a leftover is wiped) |
+| `subagent` | bool | no | `false` | the first model in the list carrying the flag pins `CLAUDE_CODE_SUBAGENT_MODEL` to its id (verbatim, a `[1m]` suffix stays); no subagent model → the var is wiped |
+| `adviser` | bool | no | `false` | ANY model carrying the flag pins `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` (the experimental advisor tool gate; no adviser model → the var is wiped); the first model carrying it also pins the `advisorModel` settings key to the role alias it carries, checked in the order `fable` → `opus` → `sonnet` → `haiku` — no role flag on it → the existing `advisorModel` value is left untouched |
 
 **`daemon` block** — optional, top-level; read by the switcher, which spawns
 the daemon with these parameters:
@@ -217,12 +221,18 @@ the daemon with these parameters:
 
 Of Claude Code's home (`~/.claude`) only `settings.json` is ever touched —
 edited in place, never moved or reformatted (`CCX_SETTINGS` points it
-elsewhere). A switch changes exactly two things:
+elsewhere). A switch changes exactly this:
 
 - **The env block.** `ANTHROPIC_BASE_URL` + the credential (or the upstream
   URL for a direct `anthropic` provider), the model pin `ANTHROPIC_MODEL`,
-  the ccx-owned context keys and the `ANTHROPIC_DEFAULT_*_MODEL`
-  role vars for the models flagged `haiku`/`sonnet`/`opus`/`fable`. Stale
+  the ccx-owned context keys, the `ANTHROPIC_DEFAULT_*_MODEL`
+  role vars for the models flagged `haiku`/`sonnet`/`opus`/`fable`, the
+  subagent var for the model flagged `subagent`, the advisor-tool var for a
+  provider with any `adviser`-flagged model, and the provider flag vars
+  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+  `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) for a provider with the matching
+  bool fields set — those keys are ccx-owned: a true field pins the var to
+  `"1"`, false/absent wipes it. Stale
   `ANTHROPIC_*` keys are swept; your own variables (`API_TIMEOUT_MS`, MCP
   tokens, …) survive untouched — an always-env key you set by hand keeps
   its value.
@@ -233,6 +243,13 @@ elsewhere). A switch changes exactly two things:
   it with the current provider's entries; a provider without effortful
   models wipes it. The legacy env carrier `CLAUDE_CODE_EFFORT_LEVEL` is no
   longer written — a leftover from an older ccx dies on the first switch.
+- **The advisor.** Any `adviser`-flagged model turns the experimental
+  advisor tool on (`CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1`); a
+  provider with no adviser model wipes the var. The `advisorModel` settings
+  key carries the alias (`fable`/`opus`/`sonnet`/`haiku`) of the provider's
+  first `adviser`-flagged model. The key is not ccx-owned: a provider with
+  no adviser model — or one whose adviser model carries no role flag —
+  leaves the existing value untouched.
 - **The model pin.** The top-level `model` key and the `ANTHROPIC_MODEL` env
   carry the chosen model — new sessions start on it; `ANTHROPIC_DEFAULT_MODEL`
   carries the provider's `default`-flagged model (the chosen one when no
@@ -242,9 +259,11 @@ elsewhere). A switch changes exactly two things:
   `enforceAvailableModels` is not written — with it on, Claude Code ignores
   `ANTHROPIC_DEFAULT_MODEL`. Switching models mid-session is allowed.
 
-Everything else — key order, indentation, your own blocks, the trailing
-newline — survives a switch byte-for-byte: a fresh env key is appended at
-the end of the block, a replaced one keeps its line.
+**Formatting.** After every switch the file is pretty-printed: a 2-space
+indent and a single trailing newline. Only whitespace is normalized — key
+order, your own blocks and values are never re-sorted or re-marshaled, and
+the canonical form is stable (a second switch changes nothing). The
+one-time backup still keeps the original byte-for-byte.
 
 **The one-time backup.** The first switch freezes the original file to
 `~/.claude/settings.json.bak` (0600) and later switches never overwrite it.

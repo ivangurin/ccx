@@ -207,12 +207,23 @@ internal/
 ### Key invariants (from bash-ccx, mandatory)
 
 - **Model schema is id/label-only** (2026-11-14): a model entry is
-  `id` + `label` (+ `default`/`max_context_tokens`/`effort`) — the historical
+  `id` + `label` (+ `default`/`max_context_tokens`/`effort`/`subagent`/`adviser`
+  and the role flags) — the historical
   `name` alias field is GONE: `ResolveModelEntry` matches by exact id (a bare
   id without the `[1m]` suffix does NOT match the bracketed one), a legacy
   `name` in providers.json is ignored on load and dropped on the next save;
   the model picker (`ccx` menu, TUI and fallback) and `ccx list` render the
   label only (id as fallback), so the filter matches labels.
+  Model-level flag pins (2026-11-28, owner decision): `subagent: true` on the
+  FIRST model carrying it pins `CLAUDE_CODE_SUBAGENT_MODEL` to that id
+  (verbatim, `[1m]` stays — none → the var is wiped, ccx-owned);
+  `adviser: true` on ANY model pins
+  `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` (none → wiped, ccx-owned),
+  and the FIRST model carrying it pins the settings.json
+  `advisorModel` key to the role alias THAT model carries, checked in the
+  order fable → opus → sonnet → haiku — an adviser model with no role flag
+  and a provider with no adviser model both leave `advisorModel` untouched
+  (the key is NOT ccx-owned, unlike modelSettings).
 - **Readiness before settings.json**: switching a translated profile
   (openai/copilot/codex) restarts the daemon with `--provider`/`--port`
   (plus `--debug` when `daemon.debug` is set) and waits for `/health` —
@@ -246,17 +257,33 @@ internal/
   curl on auth.openai.com).
 - **Managed keys**: only `ANTHROPIC_*` keys, the
   `max_context_tokens` trio, the legacy `effort` env key (stale sweep only —
-  the effort now lives in `modelSettings`, see Model pinning) and the
-  always-env flags are edited (profile env keys are gone — the profile schema
+  the effort now lives in `modelSettings`, see Model pinning), the
+  provider-fact env vars (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+  `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, `CLAUDE_CODE_SUBAGENT_MODEL`,
+  `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL` —
+  2026-11-28, owner decision: the first two moved OFF the always-env list
+  onto provider-level bool fields `disable_nonessential_traffic` /
+  `experimental_agent_teams`, the third rides the per-model `subagent`
+  flag, the fourth on ANY model carrying `adviser` (even one with no role
+  flag — the env gates the feature, advisorModel pins the alias); a true
+  field pins the var to "1" overwriting any manual value,
+  false/absent wipes it — ccx-owned, not add-only) and the single remaining
+  always-env flag are edited (profile env keys are gone — the profile schema
   has no env map anymore); user variables (API_TIMEOUT_MS, MCP tokens)
   are preserved — an always-env key the user set by hand keeps its value
   (add-if-missing, never overwrite).
-- **Byte-precise settings.json edits**: only the env block and the model pin
-  change; everything else — key order, indentation, user blocks, the trailing
-  newline — survives a switch byte-for-byte (`internal/pkg/jsonpatch`; a fresh
-  env key appends at the end of the block, a replaced one keeps its line).
-  Deliberately stricter than bash-ccx, whose jq round-trip reformatted the
-  whole file.
+- **Settings.json edits (2026-11-28, owner decision — supersedes the old
+  byte-for-byte formatting invariant)**: only the env block, the model pin,
+  modelSettings and advisorModel change; everything else — key order, user
+  blocks, values — survives untouched (`internal/pkg/jsonpatch`; a fresh env
+  key appends at the end of the block, a replaced one keeps its line; nothing
+  is re-marshaled or re-sorted). The WHITESPACE is normalized: every switch
+  ends with `Settings.PrettyPrint` — a 2-space indent and a single trailing
+  newline via json.Indent (whitespace-only rewrite; TrimSpace + '\n' because
+  json.Indent copies the document's trailing whitespace and the patcher
+  leaves one behind — the canonical form must be a fixpoint, pinned by the
+  golden test's second-switch assertion). The one-time backup still freezes
+  the original byte-for-byte — restore is unaffected by the policy change.
 - **Model pinning**: the top-level `model` key pins the selected model and
   `ANTHROPIC_DEFAULT_MODEL` pins the provider's default-flagged model — the
   selected one when no model carries `default` (2026-11-16, owner decision;
@@ -340,9 +367,10 @@ internal/
   to ccx, never to /model" claim from before the allowlist returned — do not
   re-tighten). Always-env
   (add-if-missing,
-  never overwritten: a user value in settings.json wins): 
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
-  `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, `CLAUDE_CODE_AUTO_MODE_SERVER=0`.
+  never overwritten: a user value in settings.json wins):
+  `CLAUDE_CODE_AUTO_MODE_SERVER=0` — the only always-env key left
+  (2026-11-28, owner decision: the traffic/teams pair moved onto
+  provider-level bool fields, see Managed keys).
 - **`ANTHROPIC_BASE_URL`**: always the daemon for translated protocols (it
   never changes when switching between them); the upstream URL itself for
   direct anthropic profiles. The credential written alongside is the

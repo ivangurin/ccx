@@ -10,12 +10,14 @@ import (
 )
 
 // writeSettings: backup → surgical env patch (managed keys) → model pinning
-// → the per-model effort map (modelSettings). env is the fresh block content
-// (daemonEnv or directEnv); profile supplies the FULL model id list
-// (availableModels) and the effort entries. The patcher edits the file's own
-// text, so everything outside env/the pin/modelSettings — order, indent,
-// user blocks — survives byte-for-byte; fresh keys land at the end of the
-// env block.
+// → the per-model effort map (modelSettings) → advisorModel → pretty-print.
+// env is the fresh block content (daemonEnv or directEnv); profile supplies
+// the FULL model id list (availableModels), the effort entries, the provider
+// flag vars and the adviser alias. The patcher edits the file's own text, so
+// everything outside env/the pin/modelSettings/advisorModel — key order,
+// user blocks — survives untouched; the formatting itself is normalized by
+// the trailing PrettyPrint (2-space indent, one trailing newline — the
+// owner-decided policy that superseded byte-for-byte whitespace).
 func (s *Service) writeSettings(env map[string]string, model string, profile *models.Profile) error {
 	settings, err := models.LoadSettings(s.cfg.SettingsPath())
 	if err != nil {
@@ -25,6 +27,8 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 	if err := backupSettings(s.cfg, settings); err != nil {
 		return err
 	}
+
+	providerEnvFlags(env, profile)
 
 	currentEnv := settings.Env()
 	stale := staleEnvKeys(currentEnv, env)
@@ -53,6 +57,17 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 	if err := settings.SetModelSettings(modelSettingsFor(profile)); err != nil {
 		return fmt.Errorf("ccx: %w", err)
 	}
+	if alias, ok := advisorModelFor(profile); ok {
+		if err := settings.SetAdvisorModel(alias); err != nil {
+			return fmt.Errorf("ccx: %w", err)
+		}
+	}
+	// the formatting policy (owner decision 2026-11-28): every switch leaves
+	// the file pretty-printed — 2-space indent, one trailing newline; the
+	// patcher's output is normalized whole (content and key order survive)
+	if err := settings.PrettyPrint(); err != nil {
+		return fmt.Errorf("ccx: %w", err)
+	}
 	// WriteAtomicRaw (not a local copy): settings.json is patched as TEXT and
 	// the shared helper's perm policy keeps the file's existing perms — the
 	// file belongs to Claude Code, not to ccx, and a switch must not
@@ -64,13 +79,62 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 	return nil
 }
 
-// alwaysEnv — flags ccx guarantees on every switch: nonessential telemetry
-// traffic off, agent teams on, the auto-mode server off. Add-if-missing only
-// (see writeSettings): ccx never overwrites a value it does not own.
+// alwaysEnv — the flag ccx guarantees on every switch: the auto-mode server
+// off. Add-if-missing only (see writeSettings): ccx never overwrites a value
+// it does not own. The traffic/teams pair moved OUT of here onto the
+// provider (disable_nonessential_traffic / experimental_agent_teams —
+// providerEnvFlags): they are provider facts now, not global guarantees.
 var alwaysEnv = map[string]string{
-	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-	"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":     "1",
-	"CLAUDE_CODE_AUTO_MODE_SERVER":             "0",
+	"CLAUDE_CODE_AUTO_MODE_SERVER": "0",
+}
+
+// providerFlagKeys — the env vars driven by provider-level bool fields
+// (disable_nonessential_traffic, experimental_agent_teams): a true field
+// pins the var to "1", false/absent keeps it out of the fresh block — the
+// keys are ccx-owned, so a manual value or a leftover from the old
+// always-env pair dies on the next switch (staleEnvKeys).
+var providerFlagKeys = []string{
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+	"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+}
+
+// providerEnvFlags adds the provider-level flag vars: a true field pins its
+// var to "1" (an existing value is overwritten in place — the key is
+// ccx-owned); false/absent writes nothing, and the managed wipe removes
+// whatever is in the file.
+func providerEnvFlags(env map[string]string, profile *models.Profile) {
+	if profile.DisableNonessentialTraffic {
+		env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+	}
+	if profile.ExperimentalAgentTeams {
+		env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
+	}
+}
+
+// advisorModelFor — the provider's advisor alias: the FIRST model carrying
+// adviser decides, its role flags checked in the order fable → opus →
+// sonnet → haiku. ok=false when no model qualifies (an adviser model with
+// no role flag included) — the caller then leaves the existing
+// advisorModel key untouched (the key is NOT ccx-owned).
+func advisorModelFor(profile *models.Profile) (string, bool) {
+	for i := range profile.Models {
+		m := &profile.Models[i]
+		if !m.Adviser {
+			continue
+		}
+		switch {
+		case m.Fable:
+			return "fable", true
+		case m.Opus:
+			return "opus", true
+		case m.Sonnet:
+			return "sonnet", true
+		case m.Haiku:
+			return "haiku", true
+		}
+	}
+
+	return "", false
 }
 
 // contextKeys — the CLAUDE_CODE_* trio derived from max_context_tokens:
@@ -127,6 +191,11 @@ func staleEnvKeys(current, fresh map[string]string) []string {
 		managed[k] = true
 	}
 	managed[effortKey] = true
+	managed[subagentKey] = true
+	managed[advisorToolKey] = true
+	for _, k := range providerFlagKeys {
+		managed[k] = true
+	}
 
 	var stale []string
 	for k := range current {
