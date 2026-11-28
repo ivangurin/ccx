@@ -181,6 +181,25 @@ substitutions.
 This keeps the secret out of `providers.json`, **not off disk**: on switch,
 the resolved credential is written to Claude Code's `settings.json`.
 
+### Path overrides
+
+The two data-file paths can be rerouted per invocation — for a second,
+isolated ccx install (a different providers.json and a different
+settings.json to switch):
+
+```bash
+ccx --providers-file ~/work/ccx-providers.json --settings-file ~/work/claude-settings.json use zai
+ccx list --providers-file=~/work/ccx-providers.json   # --flag=value also works
+```
+
+The flags are global: they ride on any command (`use`, `status`, `restore`,
+`serve`, …) at any position, and a daemon spawned by the switch inherits the
+same paths. Precedence: flag > the `CCX_PROVIDERS` / `CCX_SETTINGS` env
+vars > the defaults (`~/.ccx/providers.json`,
+`~/.claude/settings.json`). Without the flags nothing changes. `state.json`
+and everything else under the ccx home has no flag — move the whole data
+root with `CCX_HOME` instead.
+
 ### Fields
 
 **Provider** — the map key is what you type in `ccx use <key>`:

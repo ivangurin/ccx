@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -29,6 +31,12 @@ var shortAliases = map[string]string{"-l": "list", "-s": "status", "-e": "edit"}
 
 // Execute runs the command; returns the process exit code.
 func Execute(args []string, stdout io.Writer) int {
+	args, err := applyPathOverrides(args)
+	if err != nil {
+		fmt.Fprintln(stdout, err)
+
+		return 1
+	}
 	if len(args) > 0 {
 		if full, ok := shortAliases[args[0]]; ok {
 			args = append([]string{full}, args[1:]...)
@@ -38,7 +46,7 @@ func Execute(args []string, stdout io.Writer) int {
 	root := newRootCmd(stdout)
 	root.SetArgs(args)
 
-	err := root.Execute()
+	err = root.Execute()
 	if err == nil {
 		return 0
 	}
@@ -54,6 +62,72 @@ func Execute(args []string, stdout io.Writer) int {
 
 // runFunc is a command body: argv-style args (args[0] is the command name).
 type runFunc func(args []string, stdout io.Writer) int
+
+// pathFlag — a CLI path override scanned out of argv before cobra parses it
+// (the same Execute-level pre-pass as shortAliases). The value is applied to
+// the process env, so every command keeps reading the one config.NewFromEnv
+// (flag > env precedence: Setenv overwrites) and a daemon spawned later
+// inherits the override through its os.Environ().
+type pathFlag struct {
+	flag string // the "--name" token
+	env  string // the env var the value lands in
+}
+
+var pathFlags = []pathFlag{
+	{flag: "--providers-file", env: "CCX_PROVIDERS"},
+	{flag: "--settings-file", env: "CCX_SETTINGS"},
+}
+
+// pathFlagMatch — a consumed path-override flag: which flag matched, its
+// value and how many argv tokens the match took ("--flag value" consumes 2,
+// "--flag=value" consumes 1).
+type pathFlagMatch struct {
+	pf       pathFlag
+	value    string
+	consumed int
+}
+
+// matchPathFlag tries to consume args[i] as a path-override flag. A bare
+// "--flag" with no value matches nothing: it stays in argv, cobra reports
+// the unknown flag itself.
+func matchPathFlag(args []string, i int) (pathFlagMatch, bool) {
+	arg := args[i]
+	for _, pf := range pathFlags {
+		if arg == pf.flag && i+1 < len(args) {
+			return pathFlagMatch{pf: pf, value: args[i+1], consumed: 2}, true
+		}
+		if value, ok := strings.CutPrefix(arg, pf.flag+"="); ok {
+			return pathFlagMatch{pf: pf, value: value, consumed: 1}, true
+		}
+	}
+
+	return pathFlagMatch{}, false
+}
+
+// applyPathOverrides strips the path-override flags from argv and applies
+// their values: both "--flag value" and "--flag=value" forms, at any
+// position. Stripping keeps argv-style command bodies free of tokens they
+// would otherwise take as positionals. A failed Setenv is a hard error: an
+// override that did not apply must not silently route the command to the
+// default paths.
+func applyPathOverrides(args []string) ([]string, error) {
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); {
+		match, matched := matchPathFlag(args, i)
+		if !matched {
+			rest = append(rest, args[i])
+			i++
+
+			continue
+		}
+		if err := os.Setenv(match.pf.env, match.value); err != nil {
+			return nil, fmt.Errorf("ccx: apply %s: %w", match.pf.flag, err)
+		}
+		i += match.consumed
+	}
+
+	return rest, nil
+}
 
 // bodyCmd wraps a command body into a cobra command. Positional-argument
 // counting stays in the body (its messages are part of the pinned behavior),
