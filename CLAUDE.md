@@ -137,7 +137,13 @@ internal/
                                          e2e_test.go (package app_test): the e2e daemon test over the
                                          suite sandbox (test/e2e is gone)
   config/                               env config + CCX_* paths + providers.json (load/save, 0600)
-                                         Home=~/.ccx; settings.json default stays in ~/.claude
+                                         Home=~/.ccx; settings.json default stays in ~/.claude;
+                                         2026-11-28: --providers-file/--settings-file CLI flags ride on
+                                         any command — cli.Execute's argv pre-scan applies them via
+                                         os.Setenv (flag > env > default) and strips them before cobra
+                                         (argv bodies and the root shortcut never see the tokens), the
+                                         daemon child inherits them through its os.Environ(); no flag
+                                         for state.json — CCX_HOME moves the whole data root instead
                                          providers.go: ResolveDaemonPort (flag > CCX_PORT >
                                          daemon.port > 4567)
                                          init.go: ccx init — import from settings/env.json + templates
@@ -406,7 +412,13 @@ internal/
   the reference forever; only settings.json / the Bearer ever see the secret.
 - **`state.json`** `~/.ccx/state.json` `{profile, model, updated}` —
   format is 1:1 with bash-ccx's state file (statusline.sh reads it — point
-  its path at `~/.ccx/state.json`; the JSON schema is unchanged). Renamed
+  its path at `~/.ccx/state.json`; the JSON schema is unchanged). Only
+  `.provider` reaches statusline.sh from state.json — the model/effort
+  segments come from the CC statusline stdin JSON (`.model.display_name` /
+  `.effort.level`) and merely MATCH state.json because ccx pins those same
+  values (ANTHROPIC_MODEL / modelSettings); verified live 2026-11-18 — the
+  owner asked to "switch them to Claude Code data" and they already were.
+  Renamed
   from `ccx-state.json` (2026-11-07) with no fallback read: the pre-rename
   file stays on disk unread, same clean break as the legacy data migration.
   statusline.sh also renders `effort.level` (low/medium/high/xhigh/max) from
@@ -633,9 +645,9 @@ internal/
   named const (`probeModelID = probeModelID`) is an initialization cycle
   after a mechanical perl rename — check the const block after scripted
   edits (verified live, 2026-11-09, ccx test work; hit twice more on
-  2026-11-14 — perl `s/"lit"/CONST/g` replaces the literal INSIDE its own
-  const definition; anchor the substitution away from the const block or fix
-  it right after).
+  2026-11-14 and once more on 2026-11-28 — perl `s/"lit"/CONST/g` replaces
+  the literal INSIDE its own const definition; anchor the substitution away
+  from the const block or fix it right after).
 - musttag walks NESTED types of a json.Marshal/Unmarshal argument: an
   anonymous struct with all fields tagged still fails the check when a
   nested type's field lacks a tag (`PremiumQuota.Unlimited` — the
@@ -645,6 +657,15 @@ internal/
   was silently missing.
 
 ## Testing
+
+- **The suite sandbox root IS `t.TempDir()`** — a second `t.TempDir()` call
+  in the same test returns the SAME directory, so a test that builds its own
+  files "next to the sandbox" must nest them in a subdir
+  (`filepath.Join(t.TempDir(), "custom")`) or its paths silently collide
+  with the sandboxed CCX_HOME/CCX_SETTINGS (verified live 2026-11-28, the
+  path-flags tests: a "sandbox settings untouched" assertion kept failing
+  because the custom settings path WAS the sandbox one — mkdir the subdir,
+  don't trust a second TempDir to differ).
 
 - **Never pin port 4567 in test fixtures** — it is the machine-global port
   of the developer's LIVE daemon; a fixture resolving to it turns the test
