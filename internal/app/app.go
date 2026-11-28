@@ -65,7 +65,7 @@ type App struct {
 // pinned to info+json by buildServeLogger so a warn/error CCX_LOG_LEVEL
 // daemon keeps recording (a nil usageLog falls back to the provider's
 // logger; tests pass the suite's silent logger for both).
-func New(cfg *config.Config, log *slog.Logger, usageLog *slog.Logger) *App {
+func New(cfg *config.Config, log, usageLog *slog.Logger) *App {
 	p := provider.New(cfg, log)
 	if usageLog == nil {
 		usageLog = p.GetLogger()
