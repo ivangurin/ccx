@@ -68,7 +68,19 @@ pushed" (verified live, v0.4.0). The tap formula's install step is
 an install method; `bin "ccx"` dies inside the build child with an
 opaque `ArgumentError: wrong number of arguments` (backtrace pinned to
 Formula#bin), the only reliable diagnosis is `brew install --formula` on
-a local probe tap or reading formula.rb:1155.
+a local probe tap or reading formula.rb:1155. The GitHub release BODY is
+part of the release (2026-11-28 — all 18 releases backfilled): the
+auto-generated "Full Changelog"-only stub is not acceptable — write real
+notes in the Added / Changed / Fixed (+ Removed when it fits) sections,
+English (the repo's artifact language), every bullet a complete fact with
+its consequence, no internal jargon. Sources: the annotated tag message
+(it IS the release-note draft) plus the tag range's commit log
+(`git log --oneline <prev-tag>..<tag>`) — a thin tag message gets enriched
+from the commits, not left thin. Keep the `**Full Changelog**` compare
+link at the bottom of the body. Publishing: `gh release edit <tag>
+--title <tag> --notes-file <file>` — the body file goes to a temp dir,
+and after the edit verify the assets are still attached (edit touches
+only title/body, but verify anyway — releases are outward-facing).
 
 ## Architecture
 
