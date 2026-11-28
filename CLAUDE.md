@@ -138,12 +138,17 @@ internal/
                                          suite sandbox (test/e2e is gone)
   config/                               env config + CCX_* paths + providers.json (load/save, 0600)
                                          Home=~/.ccx; settings.json default stays in ~/.claude;
-                                         2026-11-28: --providers-file/--settings-file CLI flags ride on
-                                         any command — cli.Execute's argv pre-scan applies them via
-                                         os.Setenv (flag > env > default) and strips them before cobra
-                                         (argv bodies and the root shortcut never see the tokens), the
-                                         daemon child inherits them through its os.Environ(); no flag
-                                         for state.json — CCX_HOME moves the whole data root instead
+                                         2026-11-28: --providers-file/--settings-file are real cobra
+                                         persistent flags on root (help/completion free; migrated off
+                                         the Execute argv pre-scan the same day) — root's
+                                         PersistentPreRun applies a set flag via os.Setenv (flag > env >
+                                         default), so every command keeps reading the one
+                                         config.NewFromEnv and the daemon child inherits the override
+                                         through its os.Environ(); no flag for state.json — CCX_HOME
+                                         moves the whole data root instead. test is cobra-native too
+                                         now (--provider/-p via newTestCmd, DisableFlagParsing gone;
+                                         positional junk keeps the pinned "usage: ccx test" message in
+                                         RunE) — no command parses flags by hand anymore
                                          providers.go: ResolveDaemonPort (flag > CCX_PORT >
                                          daemon.port > 4567)
                                          init.go: ccx init — import from settings/env.json + templates

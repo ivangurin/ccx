@@ -151,9 +151,9 @@ func TestExecute_ShortcutWithPathFlags(t *testing.T) {
 	require.JSONEq(t, `{"env": {}}`, readFile(t, sp.Config.SettingsPath()))
 }
 
-// A dangling --providers-file with no value is not swallowed: it stays in
-// argv, cobra reports the unknown flag (the pre-scan only consumes
-// flag+value pairs).
+// A dangling --providers-file with no value is a usage error: the flags are
+// real cobra persistent flags (parsing is cobra's own), a missing value is
+// cobra's "flag needs an argument".
 func TestExecute_DanglingPathFlagStaysInArgv(t *testing.T) {
 	suite_provider.NewProvider(t)
 	t.Setenv("CCX_PROVIDERS", "")
@@ -162,5 +162,31 @@ func TestExecute_DanglingPathFlagStaysInArgv(t *testing.T) {
 	code := cli.Execute([]string{cmdList, flagProviders}, &out)
 
 	require.NotEqual(t, 0, code)
-	require.Contains(t, out.String(), "unknown flag")
+	require.Contains(t, out.String(), "flag needs an argument")
+}
+
+// The path flags are discoverable: real cobra persistent flags show up in
+// the root help (and as Global Flags on every subcommand).
+func TestExecute_HelpShowsPathFlags(t *testing.T) {
+	var out bytes.Buffer
+
+	code := cli.Execute([]string{"--help"}, &out)
+
+	require.Equal(t, 0, code)
+	require.Contains(t, out.String(), flagProviders)
+	require.Contains(t, out.String(), flagSettings)
+}
+
+// The test command's --provider accepts the equals form once its parsing is
+// cobra's (the manual argv loop only matched the two-token form). A
+// nonexistent key fails structurally — no network involved.
+func TestExecute_TestProviderFlag_EqualsForm(t *testing.T) {
+	sp := suite_provider.NewProvider(t)
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), &models.Providers{}))
+	var out bytes.Buffer
+
+	code := cli.Execute([]string{cmdTest, flagProvider + "=nope"}, &out)
+
+	require.Equal(t, 1, code)
+	require.Contains(t, out.String(), "unknown provider: nope")
 }

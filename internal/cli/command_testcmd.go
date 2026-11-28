@@ -8,18 +8,17 @@ import (
 
 	"github.com/ivangurin/ccx/internal/provider"
 	"github.com/ivangurin/ccx/internal/services/tester"
+	"github.com/spf13/cobra"
 )
 
-// runTest — ccx test: validate providers.json and probe every provider and
-// model with a real request through a temporary daemon. The live view
-// repaints in place on a terminal (providers → models, running → ✓/✗ with
-// the cause on the line) and degrades to plain appended lines on a pipe;
-// exit 1 on any failure.
-func runTest(argv []string, stdout io.Writer) int {
-	opts, code := parseTestArgs(argv, stdout)
-	if code != 0 {
-		return code
-	}
+// runTest — the ccx test body: validate providers.json and probe every
+// provider and model with a real request through a temporary daemon. The
+// live view repaints in place on a terminal (providers → models, running →
+// ✓/✗ with the cause on the line) and degrades to plain appended lines on a
+// pipe; exit 1 on any failure. providerFilter is the optional --provider
+// key (cobra-parsed; empty — probe every provider).
+func runTest(providerFilter string, stdout io.Writer) int {
+	opts := &tester.Options{Version: "test", Provider: providerFilter}
 	p, err := provider.NewEnv()
 	if err != nil {
 		fmt.Fprintf(stdout, "ccx: %v\n", err)
@@ -50,27 +49,27 @@ func runTest(argv []string, stdout io.Writer) int {
 	return 0
 }
 
-// parseTestArgs extracts the optional --provider <key> filter; anything else
-// is a usage error.
-func parseTestArgs(argv []string, stdout io.Writer) (*tester.Options, int) {
-	opts := &tester.Options{Version: "test"}
-	args := argv[1:]
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--provider", "-p":
-			if i+1 >= len(args) {
-				fmt.Fprintf(stdout, "ccx: %s requires a provider key\n", args[i])
+// newTestCmd — ccx test [--provider <key> | -p <key>]: cobra owns the flag
+// parsing like every other command (serve/init style). Positional arguments
+// are still a usage error — the body keeps the bash-parity message the
+// ported tests pin.
+func newTestCmd(stdout io.Writer) *cobra.Command {
+	var providerFilter string
+	cmd := &cobra.Command{
+		Use:   "test [--provider <key>]",
+		Short: "probe providers and models (real requests, temp daemons)",
+		Args:  cobra.ArbitraryArgs, // the positional check lives in RunE (pinned message)
+		RunE: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				fmt.Fprintf(stdout, "ccx: unknown argument %q — usage: ccx test [--provider <key>]\n", args[0])
 
-				return nil, 1
+				return toErr(1)
 			}
-			i++
-			opts.Provider = args[i]
-		default:
-			fmt.Fprintf(stdout, "ccx: unknown argument %q — usage: ccx test [--provider <key>]\n", args[i])
 
-			return nil, 1
-		}
+			return toErr(runTest(providerFilter, stdout))
+		},
 	}
+	cmd.Flags().StringVarP(&providerFilter, "provider", "p", "", "providers.json key to probe (default: every provider)")
 
-	return opts, 0
+	return cmd
 }

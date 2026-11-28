@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -31,12 +30,6 @@ var shortAliases = map[string]string{"-l": "list", "-s": "status", "-e": "edit"}
 
 // Execute runs the command; returns the process exit code.
 func Execute(args []string, stdout io.Writer) int {
-	args, err := applyPathOverrides(args)
-	if err != nil {
-		fmt.Fprintln(stdout, err)
-
-		return 1
-	}
 	if len(args) > 0 {
 		if full, ok := shortAliases[args[0]]; ok {
 			args = append([]string{full}, args[1:]...)
@@ -46,7 +39,7 @@ func Execute(args []string, stdout io.Writer) int {
 	root := newRootCmd(stdout)
 	root.SetArgs(args)
 
-	err = root.Execute()
+	err := root.Execute()
 	if err == nil {
 		return 0
 	}
@@ -63,70 +56,35 @@ func Execute(args []string, stdout io.Writer) int {
 // runFunc is a command body: argv-style args (args[0] is the command name).
 type runFunc func(args []string, stdout io.Writer) int
 
-// pathFlag — a CLI path override scanned out of argv before cobra parses it
-// (the same Execute-level pre-pass as shortAliases). The value is applied to
-// the process env, so every command keeps reading the one config.NewFromEnv
-// (flag > env precedence: Setenv overwrites) and a daemon spawned later
-// inherits the override through its os.Environ().
-type pathFlag struct {
-	flag string // the "--name" token
-	env  string // the env var the value lands in
+// pathOverrides — the two data-file path overrides as real cobra persistent
+// flags on root (visible in every command's help and in shell completion).
+// Cobra owns the parsing; PersistentPreRun applies a set flag to the process
+// env — flag > env precedence, Setenv overwrites — so every command keeps
+// reading the one config.NewFromEnv and a daemon spawned later inherits the
+// override through its os.Environ(). No flag for state.json: CCX_HOME moves
+// the whole data root instead.
+type pathOverrides struct {
+	providers string
+	settings  string
 }
 
-var pathFlags = []pathFlag{
-	{flag: "--providers-file", env: "CCX_PROVIDERS"},
-	{flag: "--settings-file", env: "CCX_SETTINGS"},
+func (o *pathOverrides) bind(cmd *cobra.Command) {
+	fl := cmd.PersistentFlags()
+	fl.StringVar(&o.providers, "providers-file", "",
+		"providers.json path override (default: CCX_PROVIDERS > ~/.ccx/providers.json)")
+	fl.StringVar(&o.settings, "settings-file", "",
+		"settings.json path override (default: CCX_SETTINGS > ~/.claude/settings.json)")
 }
 
-// pathFlagMatch — a consumed path-override flag: which flag matched, its
-// value and how many argv tokens the match took ("--flag value" consumes 2,
-// "--flag=value" consumes 1).
-type pathFlagMatch struct {
-	pf       pathFlag
-	value    string
-	consumed int
-}
-
-// matchPathFlag tries to consume args[i] as a path-override flag. A bare
-// "--flag" with no value matches nothing: it stays in argv, cobra reports
-// the unknown flag itself.
-func matchPathFlag(args []string, i int) (pathFlagMatch, bool) {
-	arg := args[i]
-	for _, pf := range pathFlags {
-		if arg == pf.flag && i+1 < len(args) {
-			return pathFlagMatch{pf: pf, value: args[i+1], consumed: 2}, true
-		}
-		if value, ok := strings.CutPrefix(arg, pf.flag+"="); ok {
-			return pathFlagMatch{pf: pf, value: value, consumed: 1}, true
-		}
+func (o *pathOverrides) apply() {
+	if o.providers != "" {
+		// Setenv cannot fail for a compile-time constant key (it only
+		// rejects empty keys and keys containing '=' or NUL)
+		_ = os.Setenv("CCX_PROVIDERS", o.providers)
 	}
-
-	return pathFlagMatch{}, false
-}
-
-// applyPathOverrides strips the path-override flags from argv and applies
-// their values: both "--flag value" and "--flag=value" forms, at any
-// position. Stripping keeps argv-style command bodies free of tokens they
-// would otherwise take as positionals. A failed Setenv is a hard error: an
-// override that did not apply must not silently route the command to the
-// default paths.
-func applyPathOverrides(args []string) ([]string, error) {
-	rest := make([]string, 0, len(args))
-	for i := 0; i < len(args); {
-		match, matched := matchPathFlag(args, i)
-		if !matched {
-			rest = append(rest, args[i])
-			i++
-
-			continue
-		}
-		if err := os.Setenv(match.pf.env, match.value); err != nil {
-			return nil, fmt.Errorf("ccx: apply %s: %w", match.pf.flag, err)
-		}
-		i += match.consumed
+	if o.settings != "" {
+		_ = os.Setenv("CCX_SETTINGS", o.settings) //nolint:errcheck // constant key, cannot fail
 	}
-
-	return rest, nil
 }
 
 // bodyCmd wraps a command body into a cobra command. Positional-argument
@@ -185,13 +143,15 @@ func newRootCmd(stdout io.Writer) *cobra.Command {
 	root.SetErr(stdout)
 	root.SetVersionTemplate("ccx {{.Version}}\n")
 
+	var paths pathOverrides
+	paths.bind(root)
+	root.PersistentPreRun = func(_ *cobra.Command, _ []string) {
+		paths.apply()
+	}
+
 	use := bodyCmd(stdout, "use <provider> [model]", "switch to a provider (and model)", runUse)
 	list := bodyCmd(stdout, "list", "providers and models", runList)
 	status := bodyCmd(stdout, "status", "active provider/model, daemon state", runStatus)
-	test := bodyCmd(stdout, "test", "probe providers and models (real requests, temp daemons)", runTest)
-	// the body parses --provider itself (bash-parity argv handling); cobra
-	// flag parsing would strip it before RunE sees the args
-	test.DisableFlagParsing = true
 	edit := bodyCmd(stdout, "edit", "open providers.json in $EDITOR", runEdit)
 	stop := bodyCmd(stdout, "stop", "stop the daemon", runStop)
 	restore := bodyCmd(stdout, "restore", "restore the original settings.json from the one-time backup", runRestore)
@@ -202,7 +162,8 @@ func newRootCmd(stdout io.Writer) *cobra.Command {
 		return 0
 	})
 
-	root.AddCommand(use, list, status, test, newInitCmd(stdout), edit, newServeCmd(), stop, restore, auth, version)
+	root.AddCommand(use, list, status, newTestCmd(stdout), newInitCmd(stdout), edit,
+		newServeCmd(), stop, restore, auth, version)
 
 	return root
 }
