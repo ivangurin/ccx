@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"net"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,22 @@ import (
 	suite_provider "github.com/ivangurin/ccx/internal/pkg/suite/provider"
 	"github.com/stretchr/testify/require"
 )
+
+// freePort reserves an ephemeral port and releases it for the daemon to bind.
+// Package-wide helper (app, e2e and unified-log tests share it) — lives in the
+// untagged base file so GOOS=windows vet compiles the consumers when the
+// unix-signal test file is excluded by its !windows tag.
+func freePort(t *testing.T) int {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	tcp, ok := l.Addr().(*net.TCPAddr)
+	require.True(t, ok, "listener address is not TCP: %v", l.Addr())
+	require.NoError(t, l.Close())
+
+	return tcp.Port
+}
 
 // A held daemon.lock means the daemon did not start — Run must return an
 // error, not nil: exit 0 with only an Info log made wrapper scripts report a

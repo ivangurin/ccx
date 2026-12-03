@@ -1,10 +1,11 @@
+//go:build !windows
+
 package app_test
 
 import (
 	"bytes"
 	"context"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,19 +26,6 @@ import (
 // buffer the test greps (the suite's own logger is silent by design).
 func recordingLogger(buf *bytes.Buffer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-}
-
-// freePort reserves an ephemeral port and releases it for the daemon to bind.
-func freePort(t *testing.T) int {
-	t.Helper()
-
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	tcp, ok := l.Addr().(*net.TCPAddr)
-	require.True(t, ok, "listener address is not TCP: %v", l.Addr())
-	require.NoError(t, l.Close())
-
-	return tcp.Port
 }
 
 // prepareRoute writes a minimal anthropic provider (Ready is nil — no
