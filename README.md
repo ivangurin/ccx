@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/ivangurin/ccx?style=for-the-badge)](https://github.com/ivangurin/ccx/releases)
 [![License](https://img.shields.io/github/license/ivangurin/ccx?style=for-the-badge)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://go.dev)
-[![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%2B%20amd64-lightgrey?style=for-the-badge)](https://github.com/ivangurin/ccx/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%2B%20Windows%20%28amd64%2C%20arm64%29-lightgrey?style=for-the-badge)](https://github.com/ivangurin/ccx/releases/latest)
 
 ccx manages provider profiles and model selection for Claude Code. Its built-in
 local daemon translates the Anthropic Messages API for OpenAI-compatible APIs,
@@ -99,6 +99,42 @@ curl -fsSL https://raw.githubusercontent.com/ivangurin/ccx/main/uninstall.sh | s
 Stops the daemon (best-effort) and removes the binary only — `~/.ccx` with
 your providers, state and logs stays untouched, and so does the one-time
 settings backup `~/.claude/settings.json.bak`.
+
+### Windows (amd64 and arm64, PowerShell — no WSL needed)
+
+Install with one line:
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/ivangurin/ccx/main/install.ps1 | iex"
+```
+
+Fetches the latest release, verifies the zip against the release's
+`SHA256SUMS.txt`, installs `ccx.exe` to `%USERPROFILE%\bin` and adds that
+directory to your USER PATH (the script sets it automatically — restart the
+terminal afterwards, then run `ccx version`). The uninstall twin:
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/ivangurin/ccx/main/uninstall.ps1 | iex"
+```
+
+Removes the binaries only. `%USERPROFILE%\.ccx` (providers, credentials,
+state, logs) stays and must be deleted manually; if ccx currently manages
+your Claude Code settings, run `ccx restore` before uninstalling.
+
+Manual fallback: download `ccx-windows-<arch>-<tag>.zip` (`amd64`/`arm64`)
+from [GitHub releases](https://github.com/ivangurin/ccx/releases), unzip,
+put `ccx.exe` on PATH — exactly what the script above automates (target
+dir and the USER-scope PATH entry included).
+
+Updating: `ccx update` is the everyday updater (windows only). It fetches
+the latest release, verifies the checksum, replaces itself in place — the
+daemon is stopped for the swap and restarted after — and prints
+`ccx is up to date` when there is nothing newer. On macOS, updates go
+through Homebrew instead.
+
+Claude Code's settings live at `%USERPROFILE%\.claude\settings.json`
+(the Windows counterpart of `~/.claude/settings.json`), ccx's own data at
+`%USERPROFILE%\.ccx`.
 
 ## Quick start
 
@@ -383,6 +419,7 @@ involved.
 | `ccx stop` | stop the daemon |
 | `ccx restore` | restore the original settings.json from the one-time backup (`~/.claude/settings.json.bak`, frozen at the first switch); stops the daemon |
 | `ccx auth [provider]` | login flow for the provider's protocol (copilot device flow / codex OAuth); no argument — auth state of every provider |
+| `ccx update` | self-update from GitHub releases (windows only): checksum-verified download, in-place replace, daemon restart |
 | `ccx version` / `ccx help` | version (alias: `ccx -v`) / help |
 | `ccx completion <shell>` | shell completion script (zsh/bash/fish/powershell) |
 

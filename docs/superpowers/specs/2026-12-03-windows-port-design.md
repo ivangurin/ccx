@@ -195,9 +195,12 @@ work unchanged; verify live, the fallback is the degradation path.
 
 The owner picked an in-product updater over a README stop-then-replace
 procedure, and (second owner decision, same day) ruled the command
-WINDOWS-ONLY: on darwin the command is not registered at all —
-`ccx update` on a mac is cobra's plain "unknown command", mac updates
-stay brew-only, and the Cellar-overwrite wart disappears.
+WINDOWS-ONLY: on darwin the command is not registered at all — and
+because the root command accepts arbitrary args and forwards unknown
+first args to `use` (the provider shortcut, cli.go), `ccx update` on a
+mac fails like any unknown provider key (`ccx use update`), NOT as
+cobra's "unknown command". Mac updates stay brew-only, and the
+Cellar-overwrite wart disappears.
 
 Shape: the portable core lives in an untagged package so it compiles
 (and is unit-tested) on darwin too; only the command registration and
