@@ -52,14 +52,24 @@ jobs:
           # matches neither, so the sums never hash themselves
           sha256sum ccx-mac-*.zip ccx-windows-*.zip > SHA256SUMS.txt
       - name: Create release with the artifacts
+        # the release body = the annotated tag message (it IS the release-note
+        # draft) + the compare link — --generate-notes would emit only the
+        # changelog stub (no PRs in this repo), and the tag message itself
+        # never reaches the body on its own (v0.16.0 shipped stub-only and was
+        # edited by hand)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME"
-          "ccx-mac-arm64-${GITHUB_REF_NAME}.zip"
-          "ccx-mac-amd64-${GITHUB_REF_NAME}.zip"
-          "ccx-windows-arm64-${GITHUB_REF_NAME}.zip"
-          "ccx-windows-amd64-${GITHUB_REF_NAME}.zip"
-          "SHA256SUMS.txt" --generate-notes
+        run: |
+          git tag -l "$GITHUB_REF_NAME" --format='%(contents)' > body.md
+          printf '\n**Full Changelog**: https://github.com/ivangurin/ccx/compare/%s...%s\n' \
+            "$(git describe --abbrev=0 --match 'v*' --exclude "$GITHUB_REF_NAME" "${GITHUB_REF_NAME}^")" \
+            "$GITHUB_REF_NAME" >> body.md
+          gh release create "$GITHUB_REF_NAME"
+            "ccx-mac-arm64-${GITHUB_REF_NAME}.zip"
+            "ccx-mac-amd64-${GITHUB_REF_NAME}.zip"
+            "ccx-windows-arm64-${GITHUB_REF_NAME}.zip"
+            "ccx-windows-amd64-${GITHUB_REF_NAME}.zip"
+            "SHA256SUMS.txt" --notes-file body.md
       - name: Regenerate tap formula
         env:
           # deploy key (write access to ivangurin/homebrew-tap only) — a
