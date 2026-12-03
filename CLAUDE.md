@@ -714,6 +714,16 @@ services/daemons in tests is recorded debt, not an option. Upstreams are
 httptest fakes; SSE uses golden sequences in testdata. **Test coverage must be
 at least 80%** (`make test`, `-coverpkg=./...`).
 
+The superpowers `task-done` script executes its `--` test command as raw argv,
+NOT through a shell: pass it word-by-word unquoted (`task-done PLAN N BASE --
+go test ./internal/models/ -count=1`); a shell-quoted single argument is
+executed as one binary name and dies with "No such file or directory" — the
+task is then NOT recorded in the ledger, only the manual test run proves it
+(verified live 2026-12-03). The pre-commit hook lints staged Go files
+(`golangci-lint`, new-from-rev): revive demands a `default` clause in every
+`switch`, goconst flags a string literal's 4th occurrence — a test fixture
+would rather change its literal than grow a package-wide const.
+
 **Mocks are mockery** (`.mockery.yaml`, the reference template — `make
 gen-mocks`, config appeared 2026-11-14): `switcher/mocks.Daemon`,
 `translators/codex/mocks.AuthSource`, `translators/copilot/mocks.TokenSource`
