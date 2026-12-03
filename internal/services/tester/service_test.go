@@ -146,6 +146,28 @@ func TestTest_ModellessProviderStructuralOnly(t *testing.T) {
 	require.Equal(t, 0, report.TotalModels)
 }
 
+// The spec's flagship provider: modelless AND tokenless (the Anthropic
+// account — Claude Code supplies its own credential). No probes fire, so
+// the credential check must not demand a token: a probe-without-token 401
+// is the only thing the structural credential gate exists to prevent.
+func TestTest_ModellessProviderWithoutTokenPasses(t *testing.T) {
+	sp := suite_provider.NewProvider(t)
+	up := anthropicUpstream(t, "")
+	writeProviders(t, sp, newProviders().With("anthropic-acct", &models.Profile{
+		Name:     "Anthropic account",
+		Protocol: models.ProtocolAnthropic,
+		BaseURL:  up.URL,
+		// no auth_token — Claude Code's own account authenticates
+	}).done())
+
+	report := sp.GetTesterService().Run(sp.Context(), tester.Options{Version: testVersion})
+
+	res := report.Providers[0]
+	require.NoError(t, res.Err, "zero probes fire — no credential to demand")
+	require.Empty(t, res.Models)
+	require.Equal(t, 1, report.ProvidersOK)
+}
+
 func TestTest_ProviderError_Structural(t *testing.T) {
 	sp := suite_provider.NewProvider(t)
 	writeProviders(t, sp, newProviders().With("broken", &models.Profile{

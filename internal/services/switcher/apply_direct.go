@@ -42,7 +42,8 @@ func (s *Service) applyDirect(
 
 // directEnv — the env block for a direct anthropic profile: the upstream
 // URL, its credential (auth_token — the only credential field; an empty one
-// writes no credential var) and the model pinning.
+// writes no credential var — Claude Code authenticates with its own
+// account) and the model pinning (nil model — modelless: no pins).
 func directEnv(profile *models.Profile, model *models.Model) (map[string]string, error) {
 	if profile.BaseURL == "" {
 		return nil, fmt.Errorf("ccx: provider %s has no base_url — add it to providers.json", profile.Name)

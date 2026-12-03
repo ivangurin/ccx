@@ -16,14 +16,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// modellessLeftovers — settings.json seeded with every model-related leftover
-// a previous pinned provider may have left: the switch must delete the pin
-// pair and modelSettings, wipe the pinned env, keep user keys.
+// modellessLeftovers — settings.json seeded with the model-related leftovers
+// a previous pinned provider may have left (the previous credential, the
+// selected-model and subagent pins, the pin pair, the effort map): the
+// switch must delete the pin pair and modelSettings, wipe the pinned env,
+// keep user keys.
 const modellessLeftovers = `{
 	"env": {
 		"API_TIMEOUT_MS": "3000000",
 		"ANTHROPIC_STALE_KEY": "old",
-		"ANTHROPIC_MODEL": "glm-old"
+		"ANTHROPIC_AUTH_TOKEN": "old-token",
+		"ANTHROPIC_MODEL": "glm-old",
+		"CLAUDE_CODE_SUBAGENT_MODEL": "old-sub"
 	},
 	"model": "old-model",
 	"availableModels": ["old-model"],
@@ -56,11 +60,12 @@ func TestApply_Modelless_DirectPinsNothing(t *testing.T) {
 
 	env := settingsEnv(t, sp.Config.SettingsPath())
 	require.Equal(t, "https://api.anthropic.com", env["ANTHROPIC_BASE_URL"])
-	require.NotContains(t, env, "ANTHROPIC_AUTH_TOKEN", "no auth_token — Claude Code's own account authenticates")
+	require.NotContains(t, env, "ANTHROPIC_AUTH_TOKEN", "no auth_token of its own, the previous provider's token wiped — Claude Code's own account authenticates")
 	require.NotContains(t, env, "ANTHROPIC_API_KEY")
 	for _, key := range switcher.PinnedKeysForTest() {
 		require.NotContains(t, env, key, key)
 	}
+	require.NotContains(t, env, "CLAUDE_CODE_SUBAGENT_MODEL", "the previous provider's subagent pin is managed — wiped")
 	require.NotContains(t, env, "ANTHROPIC_STALE_KEY")
 	require.Equal(t, "3000000", env["API_TIMEOUT_MS"], "user keys survive")
 

@@ -57,7 +57,8 @@ func runMenu(_ []string, stdout io.Writer) int {
 // The builder must return ok=false once every level has a choice — a staged
 // session finishes only on ok=false, otherwise each Enter pushes one more
 // level (the model menu would reopen instead of applying the selection).
-// A provider without models ends the chain early — runMenu reports it.
+// A provider without models ends the chain early — runMenu switches it
+// directly (modelless: Claude Code keeps its default lineup).
 func menuStages(providers *models.Providers, defProfile int) tui.NextStage {
 	return func(chosen []int) (tui.Stage, bool) {
 		switch len(chosen) {

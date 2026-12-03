@@ -49,5 +49,5 @@ func TestMenuStages_ProfileWithoutModelsEndsChain(t *testing.T) {
 
 	_, ok := next([]int{1})
 
-	require.False(t, ok, "a profile without models ends the chain — runMenu reports it")
+	require.False(t, ok, "a profile without models ends the chain — runMenu switches it directly")
 }

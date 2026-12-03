@@ -116,7 +116,7 @@ func (s *Service) switchAborted(
 // provider's own credential (Claude Code sends it; the daemon passes it
 // through — auth_token, else the "ccx" placeholder: Claude Code expects a
 // credential, the daemon ignores it for non-pass-through protocols) and the
-// model pinning.
+// model pinning (nil model — modelless: no pins).
 func daemonEnv(profile *models.Profile, model *models.Model, port int) map[string]string {
 	env := map[string]string{}
 	env["ANTHROPIC_BASE_URL"] = baseURL(port)
