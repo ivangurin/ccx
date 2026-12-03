@@ -30,6 +30,11 @@ func runList(_ []string, stdout io.Writer) int {
 	for _, key := range providers.Providers.Keys {
 		prof := providers.Providers.Get(key)
 		fmt.Fprintf(stdout, "%s · %s [%s]\n", key, prof.Name, prof.Protocol)
+		if len(prof.Models) == 0 {
+			fmt.Fprintln(stdout, "  (no models — Claude Code defaults)")
+
+			continue
+		}
 		for _, m := range prof.Models {
 			fmt.Fprintf(stdout, "  %s\n", modelLine(m))
 		}

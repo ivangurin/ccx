@@ -46,10 +46,41 @@ func TestCommandUse_MissingProfileArg(t *testing.T) {
 	require.Contains(t, out.String(), "specify a provider")
 }
 
+// A modelless provider switches with no model argument: direct path, empty
+// state model (the Anthropic-account case).
+func TestCommandUse_ModellessProviderSwitches(t *testing.T) {
+	sp := suite_provider.NewProvider(t)
+	p := &models.Providers{}
+	p.Providers.Set("bare", &models.Profile{
+		Name:     "Anthropic account",
+		Protocol: models.ProtocolAnthropic,
+		BaseURL:  "https://api.anthropic.com",
+	})
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	require.NoError(t, os.WriteFile(sp.Config.SettingsPath(), []byte(`{"env": {}}`), 0o600)) //nolint:gosec // test sandbox
+	var out bytes.Buffer
+
+	code := cli.Execute([]string{cmdUse, "bare"}, &out)
+
+	require.Equal(t, 0, code)
+	require.Contains(t, out.String(), "direct")
+
+	st := readStateFile(t, sp.Config.StatePath())
+	require.Equal(t, "bare", st.Provider)
+	require.Empty(t, st.Model)
+}
+
+// A provider WITH models but none default-flagged still demands an explicit
+// id — the exact old contract.
 func TestCommandUse_NoDefaultModel(t *testing.T) {
 	sp := suite_provider.NewProvider(t)
 	p := &models.Providers{}
-	p.Providers.Set("bare", &models.Profile{Name: "Bare", Protocol: models.ProtocolAnthropic, Models: nil})
+	p.Providers.Set("bare", &models.Profile{
+		Name:     "Bare",
+		Protocol: models.ProtocolAnthropic,
+		BaseURL:  "https://bare.example",
+		Models:   []models.Model{{ID: "m1"}, {ID: "m2"}},
+	})
 	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
 	var out bytes.Buffer
 

@@ -113,6 +113,20 @@ func TestCommandList_OrdersByFile(t *testing.T) {
 	require.Contains(t, lines, "default")
 }
 
+// A modelless provider renders the defaults hint instead of model rows.
+func TestCommandList_ModellessHint(t *testing.T) {
+	sp := suite_provider.NewProvider(t)
+	p := &models.Providers{}
+	p.Providers.Set("bare", &models.Profile{Name: "No models", Protocol: models.ProtocolAnthropic})
+	require.NoError(t, config.SaveProviders(sp.Config.ProvidersPath(), p))
+	var out bytes.Buffer
+
+	code := cli.Execute([]string{cmdList}, &out)
+
+	require.Equal(t, 0, code)
+	require.Contains(t, out.String(), "(no models — Claude Code defaults)")
+}
+
 func TestCommandList_NoProvidersHint(t *testing.T) {
 	sp := suite_provider.NewProvider(t)
 	require.NoError(t, os.WriteFile(sp.Config.ProvidersPath(), []byte(`{"version": 3, "profiles": {}}`), 0o600))

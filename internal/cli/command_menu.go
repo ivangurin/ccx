@@ -40,15 +40,15 @@ func runMenu(_ []string, stdout io.Writer) int {
 
 	profileKey := providers.Providers.Keys[chosen[0]]
 	profile := providers.Providers.Get(profileKey)
-	if len(profile.Models) == 0 {
-		// the chain stopped at the provider: its model level was never built
-		fmt.Fprintf(stdout, "ccx: provider %s has no models — ccx edit\n", profileKey)
-
-		return 1
-	}
-	model := profile.Models[chosen[1]].ID
 
 	fmt.Fprint(stdout, "\n")
+
+	if len(profile.Models) == 0 {
+		// the chain stopped at the provider: a modelless provider — switch
+		// directly, Claude Code keeps its default model lineup
+		return runUse([]string{"use", profileKey}, stdout)
+	}
+	model := profile.Models[chosen[1]].ID
 
 	return runUse([]string{"use", profileKey, model}, stdout)
 }
