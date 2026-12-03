@@ -3,11 +3,15 @@
 // keyed to the RUNNING arch: updateFlow picks the asset by runtime.GOARCH
 // (the flow is portable, so darwin tests exercise the real pick; only the
 // command registration and the replace tail are windows-tagged). The
-// replace seam is a recorder — these tests pin the flow's decision order
-// and its abort guarantees, not the filesystem swap.
+// served asset is a REAL zip (archive/zip writer) whose root ccx.exe entry
+// carries the payload: the sums hash the ZIP bytes (the release contract),
+// and replace must receive the EXTRACTED exe, not the zip — the amendment
+// of 2026-12-03. The replace seam is a recorder — these tests pin the
+// flow's decision order and its abort guarantees, not the filesystem swap.
 package cli_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -33,21 +37,41 @@ const updateTag = "v0.1.2"
 var updateAssetName = "ccx-windows-" + runtime.GOARCH + "-" + updateTag + ".zip"
 
 // updateFake — knobs of the release fake: noWindows catalogues only the
-// mac zip (the no-asset abort), shaOverride replaces the windows zip's
-// line in SHA256SUMS.txt (the mismatch abort).
+// mac zip (the no-asset abort), noExe serves a zip whose ccx.exe sits
+// under a directory instead of the root (the extraction abort),
+// shaOverride replaces the windows zip's line in SHA256SUMS.txt (the
+// mismatch abort).
 type updateFake struct {
 	noWindows   bool
+	noExe       bool
 	shaOverride string
 }
 
 // start serves the fake: the releases/latest catalog with BASE-swapped
-// download URLs, the windows-<GOARCH> zip's bytes, and SHA256SUMS.txt over
-// both zips. Returns the service aimed at the fake and the bytes the
-// windows zip serves (the bytes replace must receive).
+// download URLs, the windows-<GOARCH> zip (a real zip built in-test), and
+// SHA256SUMS.txt over both zips — the sums hash the ZIP bytes, the release
+// contract. Returns the service aimed at the fake and the exe bytes the
+// zip's payload entry carries (the bytes replace must receive).
 func (f updateFake) start(t *testing.T) (*updater.Service, []byte) {
 	t.Helper()
 
-	asset := []byte("the windows zip bytes for the running arch")
+	// the release zip: root ccx.exe with the payload — or, for the noExe
+	// knob, the exe nested under bin/ (the wrong shape a broken release
+	// would ship)
+	exeName := "ccx.exe"
+	if f.noExe {
+		exeName = "bin/ccx.exe"
+	}
+	exe := []byte("the extracted ccx.exe bytes — distinctive content")
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, err := zw.Create(exeName)
+	require.NoError(t, err)
+	_, err = w.Write(exe)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	asset := zipBuf.Bytes()
+
 	assetSum := sha256.Sum256(asset)
 	assetLine := hex.EncodeToString(assetSum[:]) + "  " + updateAssetName
 	if f.shaOverride != "" {
@@ -81,7 +105,7 @@ func (f updateFake) start(t *testing.T) (*updater.Service, []byte) {
 	ts = httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
-	return updater.NewService(nil, ts.URL), asset
+	return updater.NewService(nil, ts.URL), exe
 }
 
 // replaceRecorder — the replace seam under test: counts calls, captures
@@ -99,12 +123,12 @@ func (r *replaceRecorder) replace(data []byte) error {
 	return nil
 }
 
-// The whole happy path: a newer tag, sums matching the served bytes —
-// replace runs EXACTLY once with the asset's bytes, exit 0, and the output
-// names the new tag and the restart hint (a running daemon keeps serving
-// the OLD image until restarted).
+// The whole happy path: a newer tag, sums matching the served zip —
+// replace runs EXACTLY once with the EXTRACTED exe bytes (not the zip),
+// exit 0, and the output names the new tag and the restart hint (a
+// running daemon keeps serving the OLD image until restarted).
 func TestUpdateFlow_Success(t *testing.T) {
-	s, asset := updateFake{}.start(t)
+	s, exe := updateFake{}.start(t)
 	var rec replaceRecorder
 	var out bytes.Buffer
 
@@ -112,7 +136,7 @@ func TestUpdateFlow_Success(t *testing.T) {
 
 	require.Equal(t, 0, code)
 	require.Equal(t, 1, rec.calls)
-	require.Equal(t, asset, rec.data)
+	require.Equal(t, exe, rec.data)
 	require.Contains(t, out.String(), updateTag)
 	require.Contains(t, out.String(), "updated to "+updateTag)
 	require.Contains(t, out.String(), "restart the daemon")
@@ -152,7 +176,7 @@ func TestUpdateFlow_UpToDate(t *testing.T) {
 // PROCEEDS, it never compares against v-tags: replace runs, exit 0, the
 // output says what is being installed.
 func TestUpdateFlow_DevCurrentProceeds(t *testing.T) {
-	s, asset := updateFake{}.start(t)
+	s, exe := updateFake{}.start(t)
 	var rec replaceRecorder
 	var out bytes.Buffer
 
@@ -160,7 +184,7 @@ func TestUpdateFlow_DevCurrentProceeds(t *testing.T) {
 
 	require.Equal(t, 0, code)
 	require.Equal(t, 1, rec.calls)
-	require.Equal(t, asset, rec.data)
+	require.Equal(t, exe, rec.data)
 	require.Contains(t, out.String(), "current build is dev — installing "+updateTag)
 }
 
@@ -177,6 +201,22 @@ func TestUpdateFlow_NoAssetForArch(t *testing.T) {
 	require.Zero(t, rec.calls)
 	require.Nil(t, rec.data)
 	require.Contains(t, out.String(), runtime.GOARCH)
+}
+
+// A zip whose ccx.exe is not at the ROOT (a broken release) fails
+// extraction after a clean verify: exit 1, nothing replaced — the zip's
+// bytes must never reach the image slot.
+func TestUpdateFlow_ZipWithoutRootExe(t *testing.T) {
+	s, _ := updateFake{noExe: true}.start(t)
+	var rec replaceRecorder
+	var out bytes.Buffer
+
+	code := cli.UpdateFlowForTest(context.Background(), s, "0.0.1", rec.replace, &out)
+
+	require.Equal(t, 1, code)
+	require.Zero(t, rec.calls)
+	require.Nil(t, rec.data)
+	require.Contains(t, out.String(), "ccx.exe")
 }
 
 // The non-windows replaceSelf stub answers "windows-only" and never

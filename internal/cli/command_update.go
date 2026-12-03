@@ -23,9 +23,12 @@ func runUpdate(_ []string, stdout io.Writer) int {
 // updateFlow — the update orchestration, the testable seam: fetch the
 // latest release, gate on NeedsUpdate, pick the windows asset for the
 // running arch, download it, fetch the release's sums — and only then
-// verify and replace. Verify sits BEFORE replace and before any local
-// side effect: a sha mismatch (or any earlier failure) aborts with exit 1
-// and the running binary untouched — the no-half-swap rule.
+// verify, extract and replace. Verify runs on the downloaded ZIP bytes
+// (the sums cover the zip asset itself), ExtractExe then pulls the zip's
+// root ccx.exe — the bytes that reach the image slot (the amendment of
+// 2026-12-03). Both sit BEFORE replace and before any local side effect:
+// a mismatch or extraction failure aborts with exit 1 and the running
+// binary untouched — the no-half-swap rule.
 func updateFlow(ctx context.Context, s *updater.Service, current string, replace func([]byte) error, stdout io.Writer) int {
 	rel, err := s.FetchLatest(ctx)
 	if err != nil {
@@ -65,7 +68,13 @@ func updateFlow(ctx context.Context, s *updater.Service, current string, replace
 
 		return 1
 	}
-	if err := replace(data); err != nil {
+	exe, err := updater.ExtractExe(data)
+	if err != nil {
+		fmt.Fprintf(stdout, "ccx: %v\n", err)
+
+		return 1
+	}
+	if err := replace(exe); err != nil {
 		fmt.Fprintf(stdout, "ccx: %v\n", err)
 
 		return 1
