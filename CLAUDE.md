@@ -247,6 +247,25 @@ internal/
   order fable → opus → sonnet → haiku — an adviser model with no role flag
   and a provider with no adviser model both leave `advisorModel` untouched
   (the key is NOT ccx-owned, unlike modelSettings).
+- **Modelless providers** (owner decision 2026-12-03, spec
+  docs/superpowers/specs/2026-12-03-modelless-providers-design.md): a
+  provider may carry NO `models` at all — the switch then pins nothing
+  model-related. settings `model` + `availableModels` are DELETED
+  (`Settings.ClearModelPins`; the pin pair is ccx-owned wholesale — a
+  leftover would pin foreign models onto the default lineup, so it dies,
+  not empties), `modelSettings` dies with its empty map, `advisorModel`
+  stays untouched, and no `ANTHROPIC_MODEL`/`ANTHROPIC_DEFAULT_MODEL`/
+  role/subagent/adviser env is written — the stale sweep wipes whatever
+  the previous provider pinned. `ccx use <key>` with an empty arg switches
+  it (an explicit unknown id still errors "not found"), state.json keeps
+  an empty model, the menu ends the chain at the provider level and
+  switches directly, `ccx list` prints a "(no models — Claude Code
+  defaults)" hint, `ccx test` passes structural with zero probes. A
+  provider WITH models but none default-flagged keeps the exact old "has
+  no default model" error. Motivating provider: the Anthropic account
+  itself (`protocol: anthropic`, `base_url: https://api.anthropic.com`,
+  no `auth_token` — Claude Code goes direct and authenticates with its own
+  account, its own header; no credential-kind knob, owner decision).
 - **Readiness before settings.json**: switching a translated profile
   (openai/copilot/codex) restarts the daemon with `--provider`/`--port`
   (plus `--debug` when `daemon.debug` is set) and waits for `/health` —
