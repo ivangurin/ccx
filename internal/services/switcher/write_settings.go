@@ -30,10 +30,41 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 		return err
 	}
 
-	providerEnvFlags(env, profile)
-
 	currentEnv := settings.Env()
+	prepareEnv(env, currentEnv, profile)
 	stale := staleEnvKeys(currentEnv, env)
+
+	if err := settings.PatchEnv(stale, env); err != nil {
+		return fmt.Errorf("ccx: %w", err)
+	}
+	if err := applyModelFacts(settings, model, profile); err != nil {
+		return err
+	}
+	// the formatting policy (owner decision 2026-11-28): every switch leaves
+	// the file pretty-printed — 2-space indent, one trailing newline; the
+	// patcher's output is normalized whole (content and key order survive)
+	if err := settings.PrettyPrint(); err != nil {
+		return fmt.Errorf("ccx: %w", err)
+	}
+	// WriteAtomicRaw (not a local copy): settings.json is patched as TEXT and
+	// the shared helper's perm policy keeps the file's existing perms — the
+	// file belongs to Claude Code, not to ccx, and a switch must not
+	// silently tighten it.
+	if err := jsonfile.WriteAtomicRaw(s.cfg.SettingsPath(), settings.Bytes(), 0o600); err != nil {
+		return fmt.Errorf("ccx: writing settings.json: %w", err)
+	}
+
+	return nil
+}
+
+// prepareEnv completes the fresh env block in place: the provider-level
+// flag vars, then the always-env defaults (currentEnv is the settings
+// file's own env block — the add-if-missing baseline). The caller
+// computes the stale list after this returns; that is equivalent to the
+// pre-split order (stale sat between the two steps) because an always-env
+// key is never stale-listed — see the loop.
+func prepareEnv(env, currentEnv map[string]string, profile *models.Profile) {
+	providerEnvFlags(env, profile)
 
 	// always-env: present in every block ccx writes, but added ONLY when the
 	// final env would lack the key — a value already in the file (the user's
@@ -49,10 +80,12 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 		}
 		env[k] = v
 	}
+}
 
-	if err := settings.PatchEnv(stale, env); err != nil {
-		return fmt.Errorf("ccx: %w", err)
-	}
+// applyModelFacts writes the model-shaped keys onto settings: the pin pair
+// (cleared wholesale for a modelless provider), the per-model effort map
+// (modelSettings) and the adviser alias.
+func applyModelFacts(settings *models.Settings, model string, profile *models.Profile) error {
 	if model == "" {
 		// a modelless provider: the pin pair is DELETED (ccx-owned wholesale)
 		// — a leftover would pin foreign models onto the default lineup
@@ -69,19 +102,6 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 		if err := settings.SetAdvisorModel(alias); err != nil {
 			return fmt.Errorf("ccx: %w", err)
 		}
-	}
-	// the formatting policy (owner decision 2026-11-28): every switch leaves
-	// the file pretty-printed — 2-space indent, one trailing newline; the
-	// patcher's output is normalized whole (content and key order survive)
-	if err := settings.PrettyPrint(); err != nil {
-		return fmt.Errorf("ccx: %w", err)
-	}
-	// WriteAtomicRaw (not a local copy): settings.json is patched as TEXT and
-	// the shared helper's perm policy keeps the file's existing perms — the
-	// file belongs to Claude Code, not to ccx, and a switch must not
-	// silently tighten it.
-	if err := jsonfile.WriteAtomicRaw(s.cfg.SettingsPath(), settings.Bytes(), 0o600); err != nil {
-		return fmt.Errorf("ccx: writing settings.json: %w", err)
 	}
 
 	return nil
