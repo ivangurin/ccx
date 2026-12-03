@@ -10,8 +10,9 @@ import (
 // validateProfile — the structural phase (no network): protocol known,
 // base_url present for URL-based protocols, a credential where the daemon
 // holds none of its own (openai is pass-through — a probe without a token
-// is guaranteed 401, testing it only burns a round-trip), models listed
-// and sane.
+// is guaranteed 401, testing it only burns a round-trip), the LISTED models
+// sane when any exist. A modelless provider is valid — the daemon runs and
+// no probes fire.
 func validateProfile(p *models.Profile) error {
 	switch p.Protocol {
 	case models.ProtocolAnthropic, models.ProtocolOpenAI:
@@ -25,9 +26,6 @@ func validateProfile(p *models.Profile) error {
 		// credentials live in the auth store — Ready() covers them
 	default:
 		return fmt.Errorf("unknown protocol %q", p.Protocol)
-	}
-	if len(p.Models) == 0 {
-		return errors.New("no models listed")
 	}
 	seen := map[string]bool{}
 	for _, m := range p.Models {

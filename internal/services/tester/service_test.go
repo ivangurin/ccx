@@ -123,6 +123,29 @@ func TestTest_APIKeyOnlyLegacyProfile(t *testing.T) {
 	require.Empty(t, res.Models)
 }
 
+// A modelless provider passes the structural check and fires zero probes —
+// the daemon starts, nothing model-related is exercised (the summary
+// therefore shows 0 models for it).
+func TestTest_ModellessProviderStructuralOnly(t *testing.T) {
+	sp := suite_provider.NewProvider(t)
+	up := anthropicUpstream(t, "")
+	writeProviders(t, sp, newProviders().With("anthropic-acct", &models.Profile{
+		Name:      "Anthropic account",
+		Protocol:  models.ProtocolAnthropic,
+		BaseURL:   up.URL,
+		AuthToken: "secret",
+	}).done())
+
+	report := sp.GetTesterService().Run(sp.Context(), tester.Options{Version: testVersion})
+
+	res := report.Providers[0]
+	require.Equal(t, "anthropic-acct", res.Key)
+	require.NoError(t, res.Err, "no 'no models listed' failure — modelless is valid")
+	require.Empty(t, res.Models)
+	require.Equal(t, 1, report.ProvidersOK)
+	require.Equal(t, 0, report.TotalModels)
+}
+
 func TestTest_ProviderError_Structural(t *testing.T) {
 	sp := suite_provider.NewProvider(t)
 	writeProviders(t, sp, newProviders().With("broken", &models.Profile{
