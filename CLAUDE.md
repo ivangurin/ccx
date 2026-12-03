@@ -836,3 +836,76 @@ gateways may block Go's default UA (openai.DefaultUserAgent masquerades it).
 - Do not add the `Co-Authored-By: Claude` trailer to commits.
 - All project artifacts (code, comments, commit messages, docs) are written
   in English; conversation with the user is in Russian.
+
+## Windows port (2026-12-03, merged from windows-port; live checklist: docs/superpowers/plans/2026-12-03-windows-port.md)
+
+- Per-OS seams live in `//go:build windows` / `!windows` file pairs — flock
+  (`LockFileEx`, contention→`ErrLocked`, ALWAYS `LOCKFILE_FAIL_IMMEDIATELY`:
+  a blocking LockFileEx is uninterruptible; `LockWait` polls `TryLock`),
+  spawn (`DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP` instead of `Setsid`),
+  switcher stop ladder (no console signals for a detached process:
+  graceful = the existing POST `/admin/stop` → portWait(10s) →
+  `TerminateProcess`; unix keeps SIGTERM/SIGKILL slots), app launch snapshot
+  (`x/sys/unix` in the `!windows` file — stdlib `syscall.Getsid` is
+  darwin-only; GOOS=linux compiles since this split), browser (`rundll32
+  url.dll,FileProtocolHandler` — `cmd /c start` mangles `&` in authorize
+  URLs) and editor fallback (notepad). Unix bodies are byte-verbatim moves;
+  the only unix-visible deltas: ≤300ms rename retry (harmless), flock
+  non-contention error text nesting.
+- **ownsCCX on windows** — `filepath.Base(QueryFullProcessImageName)`
+  vs `filepath.Base(os.Executable())`, NEVER `os.Args[0]` (bare `ccx`
+  from cmd.exe lacks `.exe` while the image path always has it → daemon
+  reads as foreign and Stop refuses); a trailing case-insensitive `.old`
+  is stripped on the QUERY side so a daemon running from the previous
+  update's rename-aside image stays killable (pidfile remains the primary
+  gate); aliveness by `WaitForSingleObject(h, 0)` (OpenProcess succeeds
+  for a terminated process while handles are open — the zombie case);
+  `ERROR_ACCESS_DENIED` = alive (the EPERM branch's twin).
+- **`os.Executable()` on windows returns the path cached at process
+  creation** (GetModuleFileName) — after the update's rename-aside the
+  restarted daemon still spawns from the NEW `ccx.exe` (verified via Win32
+  docs + cabal Win32SelfUpgrade precedent, 2026-12-04).
+- **`ccx update`** (windows-only command; on darwin it rides the provider
+  shortcut and fails like an unknown provider): fetch releases/latest →
+  `NeedsUpdate` ("dev" always updates; numeric dot-field compare) →
+  pick `ccx-windows-<goarch>-` → download → verify sha256 against
+  `SHA256SUMS.txt` — the sums cover the ZIP bytes, verify BEFORE
+  extraction → `ExtractExe` (root-exact `ccx.exe`, fail closed naming the
+  entries) → 5-minute context timeout → stop daemon → swapImage
+  (temp in target dir → stale-`.old` pre-clean → aside → swap → retried
+  rollback; both renames ride `jsonfile.RenameWithRetry` — the ONE
+  atomic-rename retry, windows AV holds the just-written PE) → restart the
+  daemon for the state.json provider (exported surface only; direct-
+  anthropic skipped; failure = a note + recovery hint, exit 0). Any
+  network/verify/extract failure exits before the daemon stop: no
+  half-swap. Known wart: the just-updated `ccx.exe.old` is removed by the
+  NEXT update (the running updater holds the image).
+- **`console.Prepare()`/`Restore()`** run once in `cli.Execute` (restore on
+  every exit): EnableVirtualTerminalProcessing on the OUTPUT handle
+  (MakeRaw enables VT INPUT only) + `SetConsoleOutputCP(65001)` /
+  `SetConsoleCP(65001)`, saved and restored — the OEM codepage (866/437)
+  decodes output in classic conhost AND Windows Terminal's ConPTY alike,
+  so all non-ASCII output would mojibake without it; non-console stdout
+  bails silently (pipes carry UTF-8 untouched).
+- **PATH registry writes in install.ps1/uninstall.ps1** — the .NET
+  `GetEnvironmentVariable('…','User')` read EXPANDS REG_EXPAND_SZ and
+  `SetEnvironmentVariable` writes REG_SZ: a naive first install destroys
+  `%VAR%` references of other tools. Raw read
+  (`GetValue(DoNotExpandEnvironmentNames)` + `GetValueKind`), gate/strip
+  over raw AND expanded, kind-preserving write (`reg add`-free, via
+  RegistryKey), WM_SETTINGCHANGE broadcast. Stop-the-daemon happens right
+  before the copy (a failed download must not kill it) with 17×2s retries —
+  16 lands the last attempt ON the 30s drain boundary (app.go
+  `WithTimeout(30s)`); 17 gives margin. PS 5.1 ANSI: no non-ASCII in .ps1.
+- **Release contract**: `ccx-windows-<arch>-<tag>.zip` with `ccx.exe` at
+  the ROOT + `SHA256SUMS.txt` (GNU two-space) over all zips; the mac
+  formula/install.sh are untouched. ci.yml: `make test`, `GOOS=windows
+  build+vet ./...`, pwsh `Parser::ParseFile` over both scripts, and a
+  windows-latest `go test ./...` job at `continue-on-error` — the FIRST
+  execution of the windows code paths anywhere; its failures are evidence
+  for the live checklist, not a broken build (unix `ps`-based ownership
+  fixtures are expected to fail there until guarded).
+- **Windows-tagged code cannot execute on the darwin checkout**: its gate
+  is the windows build/vet + the plan's live checklist on the target
+  machine; judge windows behavior by reasoning, and treat `GOOS=windows`
+  IDE diagnostics during a Go edit as stale snapshots — trust command runs.
