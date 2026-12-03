@@ -597,6 +597,20 @@ jobs:
 - [ ] **Step 3: Verify** — `make test` green; `GOOS=windows go build ./...` exit 0; the portable no-op must not change darwin output.
 - [ ] **Step 4: Commit** — `git add internal/pkg/console internal/cli internal/services/tester && git commit -m "ccx: windows console prep — VT output mode and UTF-8 codepage before renders"`
 
+### Task 15: lint-full gate — split writeSettings (owner request, 2026-12-03)
+
+**Files:**
+- Modify: `internal/services/switcher/write_settings.go` (pure extraction; the file's other helpers stay)
+
+**Why:** `make lint-full` fails pre-existing on main — gocognit 18>15 in `(*Service).writeSettings`. The owner ruled: fix it now, on this branch. The fix is a pure extraction with byte-identical behavior; the existing switcher suite pins every invariant (managed keys, always-env add-if-missing, modelless pins, adviser alias, golden formatting).
+
+- [ ] **Step 1: Extract two helpers in the same file (private helpers ride with their consumer):**
+  - `prepareEnv(env, currentEnv map[string]string, profile *models.Profile)` — the providerEnvFlags call plus the always-env add-if-missing loop, comments carried verbatim.
+  - `applyModelFacts(settings *models.Settings, model string, profile *models.Profile) error` — the model-pin pair (ClearModelPins/SetModelPin) + SetModelSettings + the advisorModel conditional, comments carried verbatim.
+  - `writeSettings` keeps: load → backup → providerEnvFlags-in-prepareEnv + stale → PatchEnv → applyModelFacts → PrettyPrint → WriteAtomicRaw.
+- [ ] **Step 2: Verify** — `golangci-lint run internal/services/switcher/...` (gocognit green); `go test ./internal/services/switcher/... -count=1` PASS untouched; `make test` once (≥80%); `make lint-full` exit 0.
+- [ ] **Step 3: Commit** — `git add internal/services/switcher/write_settings.go && git commit -m "ccx: split writeSettings — lint-full green (gocognit)"`
+
 ### Task 10 amendment (same day): ci.yml syntax-gates the PowerShell scripts
 
 The `windows-build` job gains a step AFTER the go build:
