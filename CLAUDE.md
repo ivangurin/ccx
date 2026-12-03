@@ -909,3 +909,4 @@ gateways may block Go's default UA (openai.DefaultUserAgent masquerades it).
   is the windows build/vet + the plan's live checklist on the target
   machine; judge windows behavior by reasoning, and treat `GOOS=windows`
   IDE diagnostics during a Go edit as stale snapshots — trust command runs.
+- First windows-latest `go test ./...` run (2026-12-03, continue-on-error job): all 14 failures are fixture/environment classes, zero failures in the new windows logic — perms assertions (windows chmod toggles only the read-only bit; 0600/0642 asserts fail), unix-only fixtures (`/bin/sleep` not found), real openers (`xdg-open`). Triaged as test-env debt; guarding them is the recorded follow-up if the windows test job should ever gate.
