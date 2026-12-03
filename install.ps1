@@ -157,22 +157,23 @@ try {
 
     # `ccx stop` returns at listener-close; the daemon process may still
     # drain in-flight SSE for up to ~30s while holding the image lock - the
-    # copy retries through that window (bounded: 15 attempts, 2s apart -
-    # the ~30s drain fits with margin).
+    # copy retries through that window (bounded: 17 attempts, 2s apart -
+    # ~34s total, past the ~30s drain with margin: 16 attempts would land
+    # the last try at t=30s, exactly the drain boundary).
     $copied = $false
     $copyErr = $null
-    for ($attempt = 1; $attempt -le 15; $attempt++) {
+    for ($attempt = 1; $attempt -le 17; $attempt++) {
         try {
             Copy-Item -LiteralPath $extracted -Destination $target -Force
             $copied = $true
             break
         } catch {
             $copyErr = $_.Exception.Message
-            if ($attempt -lt 15) { Start-Sleep -Seconds 2 }
+            if ($attempt -lt 17) { Start-Sleep -Seconds 2 }
         }
     }
     if (-not $copied) {
-        $msg = "install.ps1: could not place $target after 15 attempts (an AV scanner or a non-default-port daemon may hold the image): $copyErr"
+        $msg = "install.ps1: could not place $target after 17 attempts (an AV scanner or a non-default-port daemon may hold the image): $copyErr"
         if ($stopRan) {
             $msg += " - the daemon is stopped - run: ccx use <provider> to bring it back"
         }

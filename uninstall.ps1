@@ -34,19 +34,20 @@ if (Test-Path -LiteralPath $target -PathType Leaf) {
 
 # `ccx stop` returns at listener-close; the daemon process may still
 # drain in-flight SSE for up to ~30s while holding the image lock - the
-# delete retries through that window (bounded: 15 attempts, 2s apart -
-# the same drain-sized window install.ps1's copy uses).
+# delete retries through that window (bounded: 17 attempts, 2s apart -
+# the same drain-sized window install.ps1's copy uses: 16 attempts would
+# land the last try at t=30s, exactly the drain boundary).
 if (Test-Path -LiteralPath $target -PathType Leaf) {
     $removed = $false
     $removeErr = $null
-    for ($attempt = 1; $attempt -le 15; $attempt++) {
+    for ($attempt = 1; $attempt -le 17; $attempt++) {
         try {
             Remove-Item -LiteralPath $target -Force
             $removed = $true
             break
         } catch {
             $removeErr = $_.Exception.Message
-            if ($attempt -lt 15) { Start-Sleep -Seconds 2 }
+            if ($attempt -lt 17) { Start-Sleep -Seconds 2 }
         }
     }
     if (-not $removed) {
