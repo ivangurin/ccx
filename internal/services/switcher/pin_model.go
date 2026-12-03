@@ -113,6 +113,9 @@ func hasAdviserModel(profile *models.Profile) bool {
 // (writeSettings → SetModelSettings); the adviser flag ALSO lands in the
 // advisorModel settings key when its model carries a role flag.
 func pinModel(env map[string]string, profile *models.Profile, model *models.Model) {
+	if model == nil {
+		return // a modelless provider pins nothing — Claude Code keeps its defaults
+	}
 	for _, key := range pinnedKeys {
 		env[key] = model.ID
 	}

@@ -11,9 +11,11 @@ import (
 
 // writeSettings: backup → surgical env patch (managed keys) → model pinning
 // → the per-model effort map (modelSettings) → advisorModel → pretty-print.
-// env is the fresh block content (daemonEnv or directEnv); profile supplies
-// the FULL model id list (availableModels), the effort entries, the provider
-// flag vars and the adviser alias. The patcher edits the file's own text, so
+// env is the fresh block content (daemonEnv or directEnv); model is the
+// selected model's id — "" for a modelless provider (the pin pair is
+// cleared instead of pinned); profile supplies the FULL model id list
+// (availableModels), the effort entries, the provider flag vars and the
+// adviser alias. The patcher edits the file's own text, so
 // everything outside env/the pin/modelSettings/advisorModel — key order,
 // user blocks — survives untouched; the formatting itself is normalized by
 // the trailing PrettyPrint (2-space indent, one trailing newline — the
@@ -51,7 +53,13 @@ func (s *Service) writeSettings(env map[string]string, model string, profile *mo
 	if err := settings.PatchEnv(stale, env); err != nil {
 		return fmt.Errorf("ccx: %w", err)
 	}
-	if err := settings.SetModelPin(model, profile.ModelIDs()); err != nil {
+	if model == "" {
+		// a modelless provider: the pin pair is DELETED (ccx-owned wholesale)
+		// — a leftover would pin foreign models onto the default lineup
+		if err := settings.ClearModelPins(); err != nil {
+			return fmt.Errorf("ccx: %w", err)
+		}
+	} else if err := settings.SetModelPin(model, profile.ModelIDs()); err != nil {
 		return fmt.Errorf("ccx: %w", err)
 	}
 	if err := settings.SetModelSettings(modelSettingsFor(profile)); err != nil {

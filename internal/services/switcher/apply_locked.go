@@ -27,13 +27,23 @@ func (s *Service) applyLocked(ctx context.Context, profileKey, modelArg string) 
 		return "", fmt.Errorf("ccx: unknown provider: %s (see ccx list)", profileKey)
 	}
 
-	model, ok := profile.ResolveModelEntry(modelArg)
-	if !ok {
-		if modelArg == "" {
+	var model *models.Model
+	switch {
+	case modelArg != "":
+		m, ok := profile.ResolveModelEntry(modelArg)
+		if !ok {
+			return "", fmt.Errorf("ccx: model %s not found in provider %s (see ccx list)", modelArg, profileKey)
+		}
+		model = m
+	case len(profile.Models) > 0:
+		m, ok := profile.ResolveModelEntry("")
+		if !ok {
 			return "", fmt.Errorf("ccx: provider %s has no default model — specify one: ccx %s <model>", profileKey, profileKey)
 		}
-
-		return "", fmt.Errorf("ccx: model %s not found in provider %s (see ccx list)", modelArg, profileKey)
+		model = m
+	default:
+		// model == nil: a modelless provider — the switch pins nothing
+		// model-related
 	}
 
 	// Credential fields may hold env references ($NAME / ${NAME}): expand
@@ -63,17 +73,23 @@ func (s *Service) applyLocked(ctx context.Context, profileKey, modelArg string) 
 			fmt.Errorf("ccx: cancelled: daemon did not come up (%v)", err))
 	}
 
-	if err := s.writeSettings(daemonEnv(profile, model, port), model.ID, profile); err != nil {
+	mid := modelID(model)
+	if err := s.writeSettings(daemonEnv(profile, model, port), mid, profile); err != nil {
 		return "", s.switchAborted(ctx, providers, port, debug, err)
 	}
-	if err := s.writeState(profileKey, model.ID); err != nil {
+	if err := s.writeState(profileKey, mid); err != nil {
 		// no rollback here: the switch is already committed (the daemon and
 		// settings.json agree on the new provider) — only state.json lags,
 		// and respawning the previous daemon would contradict settings.json
 		return "", err
 	}
 
-	return fmt.Sprintf("Switched: %s · model %s · %s", profile.Name, model.ID, baseURL(port)), nil
+	out := fmt.Sprintf("Switched: %s · %s", profile.Name, baseURL(port))
+	if model != nil {
+		out = fmt.Sprintf("Switched: %s · model %s · %s", profile.Name, model.ID, baseURL(port))
+	}
+
+	return out, nil
 }
 
 // switchAborted reports a failed switch and makes the "you stay on the

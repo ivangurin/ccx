@@ -21,14 +21,18 @@ func (s *Service) applyDirect(
 		return "", fmt.Errorf("%s — settings.json untouched, you stay on the previous provider", err)
 	}
 
-	if err := s.writeSettings(env, model.ID, profile); err != nil {
+	mid := modelID(model)
+	if err := s.writeSettings(env, mid, profile); err != nil {
 		return "", err
 	}
-	if err := s.writeState(profileKey, model.ID); err != nil {
+	if err := s.writeState(profileKey, mid); err != nil {
 		return "", err
 	}
 
-	out := fmt.Sprintf("Switched: %s · model %s · %s (direct)", profile.Name, model.ID, profile.BaseURL)
+	out := fmt.Sprintf("Switched: %s · %s (direct)", profile.Name, profile.BaseURL)
+	if model != nil {
+		out = fmt.Sprintf("Switched: %s · model %s · %s (direct)", profile.Name, model.ID, profile.BaseURL)
+	}
 	if err := s.daemon.Stop(ctx); err != nil {
 		out += fmt.Sprintf("\nnote: the daemon is still running: %v (ccx stop)", err)
 	}

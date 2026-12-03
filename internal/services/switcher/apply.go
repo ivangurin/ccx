@@ -5,15 +5,28 @@ import (
 	"fmt"
 
 	"github.com/ivangurin/ccx/internal/config"
+	"github.com/ivangurin/ccx/internal/models"
 	"github.com/ivangurin/ccx/internal/pkg/flock"
 )
 
-// Apply switches the profile; modelArg is a name or id (empty = default).
-// Returns the summary line for the user.
+// Apply switches the profile; modelArg is a name or id (empty = the
+// provider's default model; a modelless provider switches with an empty
+// arg). Returns the summary line for the user.
 func (s *Service) Apply(ctx context.Context, profileKey, modelArg string) (string, error) {
 	return s.underSwitchLock(func() (string, error) {
 		return s.applyLocked(ctx, profileKey, modelArg)
 	})
+}
+
+// modelID — the selected model's id for writeSettings/writeState; "" when
+// the provider has no models (modelless: nothing is pinned, state keeps an
+// empty model).
+func modelID(model *models.Model) string {
+	if model == nil {
+		return ""
+	}
+
+	return model.ID
 }
 
 // underSwitchLock — the one copy of the flock discipline (acquire with the
