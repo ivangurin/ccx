@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/config"
@@ -38,6 +39,10 @@ func TestSaveLoadProviders_RoundTrip(t *testing.T) {
 }
 
 func TestSaveProviders_SetsPermissions600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	sp := suite_provider.NewProvider(t)
 	path := filepath.Join(sp.HomeDir(), "providers.json")
 

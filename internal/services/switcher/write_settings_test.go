@@ -3,6 +3,7 @@ package switcher_test
 import (
 	"context"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/config"
@@ -169,6 +170,10 @@ func TestApply_ProviderEnvFlags(t *testing.T) {
 }
 
 func TestApply_OneTimeBackup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	sw, _, sp := newTestSwitcher(t)
 	original := readSettings(t, sp.Config.SettingsPath())
 

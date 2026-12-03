@@ -1,3 +1,7 @@
+//go:build !windows
+
+// Both tests in this file assert unix perm bits (0600/0644 parity): windows
+// chmod toggles only the read-only bit, so the assertions cannot hold there.
 package jsonfile_test
 
 import (

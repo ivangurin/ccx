@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -163,6 +164,10 @@ func TestClient_Token_ConcurrentClientsSerialize(t *testing.T) {
 }
 
 func TestSaveAuth_PreservesPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	path := filepath.Join(t.TempDir(), "auth.json")
 	writeAuth(t, path, "a", "r")
 	auth, err := codex.LoadAuth(path)

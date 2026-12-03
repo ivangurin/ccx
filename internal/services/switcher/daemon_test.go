@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -416,6 +417,10 @@ func TestHTTPDaemon_RestartWaitsForDrainingOldDaemon(t *testing.T) {
 // A pid that no longer belongs to ccx must never be signaled, even when the
 // port stays open: the ladder only escalates against our own process.
 func TestHTTPDaemon_StopSkipsSignalForForeignPid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture spawns /bin/sleep, a unix-only foreign process")
+	}
+
 	shortenWaits()
 	f := newFakeAdminDaemon(t, false) // port stays open
 

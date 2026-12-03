@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -177,6 +178,10 @@ func TestCommandStatus_UnknownProfileInState(t *testing.T) {
 }
 
 func TestCommandEdit_OpensEditor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executes the platform's real opener/editor")
+	}
+
 	sp := suite_provider.NewProvider(t)
 	writeProviders(t, sp.Config.ProvidersPath(), []string{profZai})
 	t.Setenv("EDITOR", "/usr/bin/true")

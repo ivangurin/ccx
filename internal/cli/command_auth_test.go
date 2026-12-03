@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/cli"
@@ -133,6 +134,10 @@ func TestCommandAuth_ExtraArgs(t *testing.T) {
 // argument) launches clean. The reap itself is unobservable from Go — the
 // wiring is what these pin.
 func TestLaunchOpener(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executes the platform's real opener/editor")
+	}
+
 	require.Error(t, cli.LaunchOpenerForTest("/nonexistent-opener-xyz", "https://example.com"))
 	require.NoError(t, cli.LaunchOpenerForTest("/usr/bin/true", "https://example.com"))
 }

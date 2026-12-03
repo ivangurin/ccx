@@ -3,6 +3,7 @@ package jsonfile_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/pkg/jsonfile"
@@ -26,6 +27,10 @@ func TestWriteAtomicJSON_RoundTrip(t *testing.T) {
 }
 
 func TestWriteAtomicJSON_SetsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	path := filepath.Join(t.TempDir(), "data.json")
 
 	require.NoError(t, jsonfile.WriteAtomicJSON(path, sample{Name: "x"}, 0o600))
@@ -36,6 +41,10 @@ func TestWriteAtomicJSON_SetsPermissions(t *testing.T) {
 }
 
 func TestWriteAtomicJSON_PreservesExistingPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	path := filepath.Join(t.TempDir(), "data.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{}`), 0o644)) //nolint:gosec // deliberate perms for the preservation test
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/models"
@@ -50,6 +51,10 @@ func TestRestoreOriginal_DaemonStopFailureIsNote(t *testing.T) {
 }
 
 func TestRestoreOriginal_KeepsTargetPerms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	sw, _, sp := newTestSwitcher(t)
 	// the fixture created settings.json at 0600; os.WriteFile ignores perm on
 	// an existing file — retighten via Chmod (umask-independent)

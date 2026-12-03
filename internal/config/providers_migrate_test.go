@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,10 @@ func writeLegacyFile(t *testing.T, sp *suite_provider.Provider, content string) 
 }
 
 func TestLoadProviders_MigratesLegacyFileOnDisk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	sp := suite_provider.NewProvider(t)
 	writeLegacyFile(t, sp, legacyUserFile)
 
@@ -122,6 +127,10 @@ func TestLoadProviders_CleanFileNotRewritten(t *testing.T) {
 }
 
 func TestLoadProviders_MigrationWriteFailureTolerated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the 0500 read-only dir fixture cannot force a write failure on windows (the directory read-only attribute does not block file creation)")
+	}
+
 	sp := suite_provider.NewProvider(t)
 	writeLegacyFile(t, sp, legacyUserFile)
 

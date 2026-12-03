@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -173,6 +174,10 @@ func TestToken_NotAuthenticated(t *testing.T) {
 }
 
 func TestStore_Permissions600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows chmod toggles only the read-only bit — perms parity is a unix invariant")
+	}
+
 	gh := httptest.NewServer((&fakeGitHub{}).handler(t))
 	t.Cleanup(gh.Close)
 	store := filepath.Join(t.TempDir(), "copilot-auth.json")
