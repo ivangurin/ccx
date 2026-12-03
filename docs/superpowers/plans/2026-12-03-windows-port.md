@@ -118,7 +118,7 @@ func lockFile(f *os.File, nb bool) error {
 }
 ```
 
-(If `windows.ERROR_LOCK_VIOLATION` does not exist in x/sys v0.49.0, use `syscall.Errno(154)` with a comment naming the constant.)
+(If `windows.ERROR_LOCK_VIOLATION` did not exist in x/sys v0.49.0, the fallback was `syscall.Errno(33)` — peer-review correction; the constant DOES exist (zerrors_windows.go:186) and Task 1 uses it — no fallback shipped.)
 
 - [ ] **Step 4: Run the existing tests** — `go test ./internal/pkg/flock/... -count=1`. Expected: PASS (unix behavior unchanged).
 
@@ -584,6 +584,19 @@ jobs:
 - [ ] **Step 3: Validate** — no local pwsh: the gate is Task 10's ci.yml parse step + careful self-review; cross-check every URL/asset name against the Task 9 workflow's exact strings.
 - [ ] **Step 4: Commit** — `git add install.ps1 uninstall.ps1 && git commit -m "ci: windows install and uninstall PowerShell scripts"`
 
+### Task 14: windows console prep (peer review, 2026-12-03)
+
+**Files:**
+- Create: `internal/pkg/console/console.go` (portable no-op `Prepare()`, doc comment), `internal/pkg/console/console_windows.go` (the real one)
+- Modify: the two render entry points — the menu (`internal/cli` menu → `tui.SelectStaged` call site) and the tester's render path — to call `console.Prepare()` once before the first frame.
+
+**Why:** `x/term.MakeRaw` on windows enables VT INPUT only; `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on the output handle is set by nobody, and classic conhost defaults it OFF — the TUI/tester repaint sequences (`\x1b[%dA\x1b[J`) would print raw. MakeRaw SUCCEEDS, so the numbered fallback never triggers — the spec §6 premise was incomplete (peer-review finding). Non-ASCII glyphs (—, ·, ★, ✓) additionally garble under CP866 without `SetConsoleOutputCP(CP_UTF8)`.
+
+- [ ] **Step 1: `console_windows.go`** — `Prepare()`: get the stdout `windows.Handle`, `SetConsoleMode` adding `ENABLE_VIRTUAL_TERMINAL_PROCESSING` (keep existing mode bits — read-modify-write), then `SetConsoleOutputCP(11001 /*CP_UTF8*/)`; both best-effort (errors ignored — Windows Terminal/ConPTY already has VT on, and a failure must not break the run). `console.go`: portable `Prepare()` empty no-op + the why-comment.
+- [ ] **Step 2: call sites** — one `console.Prepare()` call before the first render in the menu path and the tester render path (not per-frame).
+- [ ] **Step 3: Verify** — `make test` green; `GOOS=windows go build ./...` exit 0; the portable no-op must not change darwin output.
+- [ ] **Step 4: Commit** — `git add internal/pkg/console internal/cli internal/services/tester && git commit -m "ccx: windows console prep — VT output mode and UTF-8 codepage before renders"`
+
 ### Task 10 amendment (same day): ci.yml syntax-gates the PowerShell scripts
 
 The `windows-build` job gains a step AFTER the go build:
@@ -601,6 +614,8 @@ The `windows-build` job gains a step AFTER the go build:
 
 (GitHub ubuntu runners carry pwsh preinstalled; `shell: pwsh` works without any runner change. This task's own brief below stays; implement the parse step as part of ci.yml.)
 
+**Second amendment (peer review, 2026-12-03): vet gate + test-file tag.** The windows code currently gets no vet (it was dropped over one test file). Task 10 additionally: (a) add `//go:build !windows` to `internal/app/app_signals_test.go` (it pins unix signals via stdlib `syscall` — unix-legit, windows-irrelevant); (b) change the ci.yml windows job to `GOOS=windows go build ./...` AND `GOOS=windows go vet ./...`.
+
 ### Task 11 amendment: README windows subsection leads with the one-liners
 
 `powershell -c "irm https://raw.githubusercontent.com/ivangurin/ccx/main/install.ps1 | iex"` for install and the uninstall twin, manual zip download kept as the fallback path, `ccx update` named as the everyday updater.
@@ -608,3 +623,5 @@ The `windows-build` job gains a step AFTER the go build:
 ## Live checklist (after merge, on the windows machine — from the spec)
 
 `ccx init` → `ccx use` direct anthropic → `ccx use` a translated provider (daemon spawns, `/health` answers, settings written) → mid-session switch back → `ccx auth codex` (browser + callback) → menu TUI arrows/filter → `ccx stop` (graceful via `/admin/stop`) → foreign-daemon refusal probe → `ccx update` end-to-end (second run: "up to date") → two parallel `ccx use` (LockFileEx contention shows the normal busy error) → a daemon from a moved ccx.exe copy is still stoppable → stop/restart invoked as BARE `ccx` from cmd.exe (argv[0] without `.exe` vs the image basename — ownsCCX may refuse; safe direction; a Task 3 review finding; possible later hardening: extension-tolerant basename match) → `install.ps1` clean-machine run (PATH entry appears, `ccx version` answers) → `install.ps1` re-run (idempotent update in place) → `uninstall.ps1` (exe gone, PATH entry stripped on an emptied dir; data note printed).
+
+Peer-review probes (2026-12-03, each answers "does it work / does the error tell the truth"): the SAME switch invoked from cmd.exe, PowerShell, and Git Bash (argv[0] shapes differ); menu/tester rendering in CLASSIC conhost vs Windows Terminal (Task 14's VT prep should make both clean); daemon SURVIVES closing the terminal it was spawned from (DETACHED_PROCESS must match the Setsid promise); `netsh interface ipv4 show excludedportrange protocol=tcp` — Hyper-V/WSL2 reserve ranges that make binds fail with WSAEACCES (if 4567/1455/1457 fall inside, the codex login error text "ports busy" lies — check the reservation before blaming ccx); corporate proxy: Go reads proxy ONLY from env — set HTTP_PROXY/HTTPS_PROXY user env if the machine needs one (the spec's "no restrictions" does not cover this).
