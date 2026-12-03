@@ -32,11 +32,25 @@ if (Test-Path -LiteralPath $target -PathType Leaf) {
     finally { $ErrorActionPreference = $eap }
 }
 
+# `ccx stop` returns at listener-close; the daemon process may still
+# drain in-flight SSE for up to ~30s while holding the image lock - the
+# delete retries through that window (bounded: 15 attempts, 2s apart -
+# the same drain-sized window install.ps1's copy uses).
 if (Test-Path -LiteralPath $target -PathType Leaf) {
-    try {
-        Remove-Item -LiteralPath $target -Force
-    } catch {
-        throw "uninstall.ps1: could not remove $target (a daemon still holding the image? run 'ccx stop' and retry): $($_.Exception.Message)"
+    $removed = $false
+    $removeErr = $null
+    for ($attempt = 1; $attempt -le 15; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $target -Force
+            $removed = $true
+            break
+        } catch {
+            $removeErr = $_.Exception.Message
+            if ($attempt -lt 15) { Start-Sleep -Seconds 2 }
+        }
+    }
+    if (-not $removed) {
+        throw "uninstall.ps1: could not remove $target (a daemon still holding the image? run 'ccx stop' and retry): $removeErr"
     }
     Write-Host "Removed $target"
 }

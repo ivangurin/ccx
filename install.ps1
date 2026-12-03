@@ -157,21 +157,22 @@ try {
 
     # `ccx stop` returns at listener-close; the daemon process may still
     # drain in-flight SSE for up to ~30s while holding the image lock - the
-    # copy retries through that window (bounded: 5 attempts, 2s apart).
+    # copy retries through that window (bounded: 15 attempts, 2s apart -
+    # the ~30s drain fits with margin).
     $copied = $false
     $copyErr = $null
-    for ($attempt = 1; $attempt -le 5; $attempt++) {
+    for ($attempt = 1; $attempt -le 15; $attempt++) {
         try {
             Copy-Item -LiteralPath $extracted -Destination $target -Force
             $copied = $true
             break
         } catch {
             $copyErr = $_.Exception.Message
-            if ($attempt -lt 5) { Start-Sleep -Seconds 2 }
+            if ($attempt -lt 15) { Start-Sleep -Seconds 2 }
         }
     }
     if (-not $copied) {
-        $msg = "install.ps1: could not place $target after 5 attempts (an AV scanner or a non-default-port daemon may hold the image): $copyErr"
+        $msg = "install.ps1: could not place $target after 15 attempts (an AV scanner or a non-default-port daemon may hold the image): $copyErr"
         if ($stopRan) {
             $msg += " - the daemon is stopped - run: ccx use <provider> to bring it back"
         }
@@ -182,27 +183,77 @@ try {
 }
 
 # USER scope only - a per-user install must not touch the machine Path.
-# The .NET User-scope API reads %VAR% entries expanded and writes them back
-# literally, so the value is rewritten only when the entry is missing; an
-# idempotent re-run never rewrites it at all. A failure here is AFTER the
-# daemon stop, so the hint rides it too ($stopRan survives the try block
-# above - try/finally is not a scope boundary in PowerShell).
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-$onPath = $false
-if ($userPath) {
-    foreach ($entry in $userPath.Split(';')) {
-        if ($entry.Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')) {
-            $onPath = $true
-            break
+# The value is read RAW from the registry and written back with its kind
+# preserved: the .NET User-scope API reads REG_EXPAND_SZ entries already
+# expanded and writes the literal back, so the FIRST install (the only
+# one that rewrites - an idempotent re-run never does) would flatten
+# %VAR% references other tools keep in the Path. The raw read keeps
+# them; the write keeps the kind (REG_EXPAND_SZ when the registry kind
+# says so or the raw text carries a % - plain REG_SZ otherwise); the
+# appended entry itself is literal either way. The manual registry write
+# skips the .NET API's settings-change broadcast, so it is sent by hand
+# below (best effort - without it a restarted terminal inherits
+# Explorer's stale environment until logoff). A failure here is AFTER
+# the daemon stop, so the hint rides it too ($stopRan survives the try
+# block above - try/finally is not a scope boundary in PowerShell).
+$rawPath = $null
+$pathKind = [Microsoft.Win32.RegistryValueKind]::String
+try {
+    $roKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+    if ($null -ne $roKey) {
+        $rawPath = $roKey.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -ne $rawPath) {
+            $pathKind = $roKey.GetValueKind('Path')
         }
+        $roKey.Close()
+    }
+} catch {
+    # an unreadable Path must not be clobbered by a blind write
+    $msg = "install.ps1: could not read the user PATH: $($_.Exception.Message)"
+    if ($stopRan) {
+        $msg += " - the daemon is stopped - run: ccx use <provider> to bring it back"
+    }
+    throw $msg
+}
+
+# The contains-check runs against the RAW value AND the .NET-expanded
+# read: an expandable entry (%USERPROFILE%\bin) does not literally match
+# the binDir text in raw form, but its expansion does - either shape
+# means the entry is already there and must not be appended twice.
+$expandedPath = $null
+try { $expandedPath = [Environment]::GetEnvironmentVariable('Path', 'User') } catch { }
+$onPath = $false
+foreach ($entry in "$rawPath;$expandedPath".Split(';')) {
+    if ($entry.Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')) {
+        $onPath = $true
+        break
     }
 }
 if (-not $onPath) {
+    $newPath = $binDir
+    if ($rawPath) {
+        $newPath = "$rawPath;$binDir"
+    }
+    $writeKind = [Microsoft.Win32.RegistryValueKind]::String
+    if ($pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString -or "$rawPath" -like '*%*') {
+        $writeKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    }
     try {
-        if ($userPath) {
-            [Environment]::SetEnvironmentVariable('Path', "$userPath;$binDir", 'User')
-        } else {
-            [Environment]::SetEnvironmentVariable('Path', $binDir, 'User')
+        $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        if ($null -eq $envKey) {
+            # a profile without the Environment key gets one - the .NET
+            # API did the same on its writes
+            $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        }
+        if ($null -eq $envKey) {
+            throw 'the HKCU Environment key is not writable'
+        }
+        try {
+            # one SetValue writes the whole value - a failure leaves the
+            # old Path in place, never half-written
+            $envKey.SetValue('Path', $newPath, $writeKind)
+        } finally {
+            $envKey.Close()
         }
     } catch {
         $msg = "install.ps1: could not update the user PATH: $($_.Exception.Message)"
@@ -211,6 +262,20 @@ if (-not $onPath) {
         }
         throw $msg
     }
+    # the .NET API broadcast the change so new terminals saw the PATH
+    # without a logoff; the raw registry write does not - send
+    # WM_SETTINGCHANGE by hand, best effort (HWND_BROADCAST, lParam
+    # 'Environment', SMTO_ABORTIFHUNG, 5s)
+    try {
+        if (-not ('ccxInstall.NativeMethods' -as [type])) {
+            Add-Type -Namespace ccxInstall -Name NativeMethods -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+        }
+        $broadcastResult = [UIntPtr]::Zero
+        [ccxInstall.NativeMethods]::SendMessageTimeout([IntPtr]0xFFFF, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$broadcastResult) | Out-Null
+    } catch { }
     Write-Host "Added $binDir to the user PATH"
 }
 
