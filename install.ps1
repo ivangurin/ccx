@@ -50,20 +50,6 @@ if ([string]::IsNullOrEmpty($Arch)) {
 # name comparisons themselves are case-insensitive either way)
 $Arch = $Arch.ToLowerInvariant()
 
-# A live daemon holds its image open (windows locks running executables),
-# so it is stopped before ccx.exe is replaced. Best effort only: a stopped
-# or non-default-port daemon (CCX_PORT) must not block the install, and a
-# failed download then leaves the old binary in place for a plain `ccx use`
-# to restart. stderr of a native command under $ErrorActionPreference Stop
-# would turn the probe itself into a terminating error - hence the
-# temporary Continue.
-if (Test-Path -LiteralPath $target -PathType Leaf) {
-    $eap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { & $target stop 2>$null | Out-Null } catch { }
-    finally { $ErrorActionPreference = $eap }
-}
-
 # The asset name embeds the tag, so the tag is resolved first, through the
 # GitHub API (a User-Agent header is mandatory there; unauthenticated calls
 # are rate-limited to 60/h per IP - retry later if this starts failing).
@@ -104,9 +90,9 @@ if (-not $sumsUrl) {
 }
 
 # Everything lands in a temp dir first; the finally removes it on every
-# path, so a failed verify leaves nothing behind and nothing installed -
-# $HOME\bin\ccx.exe is only touched by the copy at the very end, after
-# every check above has passed.
+# path, so a failed download or verify leaves nothing behind and nothing
+# installed - $HOME\bin\ccx.exe (and the daemon) are only touched by the
+# stop+copy at the very end, after every check above has passed.
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ccx-install-" + [IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
@@ -151,10 +137,45 @@ try {
     if (-not (Test-Path -LiteralPath $binDir -PathType Container)) {
         New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     }
-    try {
-        Copy-Item -LiteralPath $extracted -Destination $target -Force
-    } catch {
-        throw "install.ps1: could not place $target (a daemon still holding the image? run 'ccx stop' and retry): $($_.Exception.Message)"
+
+    # A live daemon holds its image open (windows locks running
+    # executables), so it is stopped just before the copy - HERE, after
+    # every download and check above has passed, so a failed download or
+    # verify leaves the daemon running on the old binary. Best effort
+    # only: a stopped or non-default-port daemon (CCX_PORT) must not block
+    # the install. stderr of a native command under $ErrorActionPreference
+    # Stop would turn the probe itself into a terminating error - hence
+    # the temporary Continue.
+    $stopRan = $false
+    if (Test-Path -LiteralPath $target -PathType Leaf) {
+        $eap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $target stop 2>$null | Out-Null } catch { }
+        finally { $ErrorActionPreference = $eap }
+        $stopRan = $true
+    }
+
+    # `ccx stop` returns at listener-close; the daemon process may still
+    # drain in-flight SSE for up to ~30s while holding the image lock - the
+    # copy retries through that window (bounded: 5 attempts, 2s apart).
+    $copied = $false
+    $copyErr = $null
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $extracted -Destination $target -Force
+            $copied = $true
+            break
+        } catch {
+            $copyErr = $_.Exception.Message
+            if ($attempt -lt 5) { Start-Sleep -Seconds 2 }
+        }
+    }
+    if (-not $copied) {
+        $msg = "install.ps1: could not place $target after 5 attempts (an AV scanner or a non-default-port daemon may hold the image): $copyErr"
+        if ($stopRan) {
+            $msg += " - the daemon is stopped - run: ccx use <provider> to bring it back"
+        }
+        throw $msg
     }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -163,7 +184,9 @@ try {
 # USER scope only - a per-user install must not touch the machine Path.
 # The .NET User-scope API reads %VAR% entries expanded and writes them back
 # literally, so the value is rewritten only when the entry is missing; an
-# idempotent re-run never rewrites it at all.
+# idempotent re-run never rewrites it at all. A failure here is AFTER the
+# daemon stop, so the hint rides it too ($stopRan survives the try block
+# above - try/finally is not a scope boundary in PowerShell).
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $onPath = $false
 if ($userPath) {
@@ -175,10 +198,18 @@ if ($userPath) {
     }
 }
 if (-not $onPath) {
-    if ($userPath) {
-        [Environment]::SetEnvironmentVariable('Path', "$userPath;$binDir", 'User')
-    } else {
-        [Environment]::SetEnvironmentVariable('Path', $binDir, 'User')
+    try {
+        if ($userPath) {
+            [Environment]::SetEnvironmentVariable('Path', "$userPath;$binDir", 'User')
+        } else {
+            [Environment]::SetEnvironmentVariable('Path', $binDir, 'User')
+        }
+    } catch {
+        $msg = "install.ps1: could not update the user PATH: $($_.Exception.Message)"
+        if ($stopRan) {
+            $msg += " - the daemon is stopped - run: ccx use <provider> to bring it back"
+        }
+        throw $msg
     }
     Write-Host "Added $binDir to the user PATH"
 }

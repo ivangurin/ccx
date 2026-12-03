@@ -40,6 +40,14 @@ func replaceSelf(data []byte) error {
 		return fmt.Errorf("update: executable: %w", err)
 	}
 	if err := swapImage(exe, data); err != nil {
+		if wasAlive {
+			// the daemon was stopped for the swap and stays down — the
+			// error must tell the user how to bring it back (state.json's
+			// provider; the literal placeholder when the state names none)
+			return fmt.Errorf("%w — the daemon is stopped, run: ccx use %s to bring it back",
+				err, stateProviderOrPlaceholder(p))
+		}
+
 		return err
 	}
 	if !wasAlive {
@@ -48,6 +56,19 @@ func replaceSelf(data []byte) error {
 	}
 
 	return restartAfterUpdate(p)
+}
+
+// stateProviderOrPlaceholder — the provider key the stopped daemon was
+// serving, from state.json; the literal <provider> placeholder when the
+// state is unreadable or names none (the recovery hint must stay a
+// runnable command shape either way).
+func stateProviderOrPlaceholder(p *provider.Provider) string {
+	var state models.State
+	if err := jsonfile.ReadJSON(p.GetConfig().StatePath(), &state); err == nil && state.Provider != "" {
+		return state.Provider
+	}
+
+	return "<provider>"
 }
 
 // restartAfterUpdate — bring the daemon back after the swap, best-effort:

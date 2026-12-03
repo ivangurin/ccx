@@ -4,7 +4,34 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// rename retry knobs mirror internal/pkg/jsonfile's (vars, not consts — a
+// future windows-side test may shorten them).
+var (
+	renameAttempts   = 3
+	renameRetryPause = 100 * time.Millisecond
+)
+
+// renameRetry — os.Rename with a small sharing-violation retry (the jsonfile
+// pattern): on windows another process (AV, indexer — or a daemon still
+// draining after its stop) can hold the target open for a moment, and
+// MoveFileEx then answers a sharing violation. A unix rename error is real,
+// but retrying it is harmless.
+func renameRetry(oldpath, newpath string) error {
+	var err error
+	for attempt := 1; ; attempt++ {
+		err = os.Rename(oldpath, newpath)
+		if err == nil {
+			return nil
+		}
+		if attempt == renameAttempts {
+			return err
+		}
+		time.Sleep(renameRetryPause)
+	}
+}
 
 // swapImage — replace the file at target with data, mechanically: a temp
 // file in the target's directory (a rename needs the same volume), the
@@ -38,10 +65,10 @@ func swapImage(target string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("update: close: %w", err)
 	}
-	if err := os.Rename(target, old); err != nil {
+	if err := renameRetry(target, old); err != nil {
 		return fmt.Errorf("update: aside: %w", err)
 	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := renameRetry(tmpName, target); err != nil {
 		_ = os.Rename(old, target) // rollback: the old binary back in place
 
 		return fmt.Errorf("update: swap: %w", err)
