@@ -1,9 +1,10 @@
 // Package spawn — daemon process utilities shared by the CLI side: the
-// detached launch (Setsid, stdout/stderr → daemon-<launch time>.log) and the
-// health probes the spawner waits on. A leaf package deliberately: the
-// switcher and the service provider consume it, and the daemon runtime
-// (internal/app) must be free to consume the provider without an import
-// cycle (app → provider → switcher → spawn).
+// detached launch (per-OS: its own session via Setsid on unix, no console at
+// all via DETACHED_PROCESS on windows; stdout/stderr → daemon-<launch
+// time>.log) and the health probes the spawner waits on. A leaf package
+// deliberately: the switcher and the service provider consume it, and the
+// daemon runtime (internal/app) must be free to consume the provider without
+// an import cycle (app → provider → switcher → spawn).
 package spawn
 
 import (
@@ -42,12 +43,13 @@ func (c *Child) ExitErr() error { return c.exitErr }
 // LogPath is the child's daemon-<launch time>.log.
 func (c *Child) LogPath() string { return c.logPath }
 
-// SpawnDetached starts a child daemon: its own session (Setsid — terminal
-// death doesn't kill it), stdout/stderr → daemon-<launch time>.log (append —
-// a same-second relaunch appends to the same file), stdin → /dev/null.
-// args are appended after "serve --daemon" (launch parameters). The returned
-// Child carries the death signal: a reaper goroutine waits the process and
-// closes Done with the exit status attached.
+// SpawnDetached starts a child daemon: detached per-OS (its own session via
+// Setsid on unix — terminal death doesn't kill it; DETACHED_PROCESS, no
+// console at all, on windows), stdout/stderr → daemon-<launch time>.log
+// (append — a same-second relaunch appends to the same file), stdin →
+// /dev/null. args are appended after "serve --daemon" (launch parameters).
+// The returned Child carries the death signal: a reaper goroutine waits the
+// process and closes Done with the exit status attached.
 func SpawnDetached(cfg *config.Config, args ...string) (*Child, error) {
 	logPath := filepath.Join(cfg.LogDir(), "daemon-"+time.Now().Format("20060102-150405")+".log")
 	if err := os.MkdirAll(cfg.LogDir(), 0o750); err != nil {
@@ -68,7 +70,7 @@ func SpawnDetached(cfg *config.Config, args ...string) (*Child, error) {
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	detachCmd(cmd) // detach from the terminal group
+	detachCmd(cmd) // per-OS detach: own session (unix) / no console (windows)
 	cmd.Env = os.Environ()
 
 	if err := cmd.Start(); err != nil {

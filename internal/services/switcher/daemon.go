@@ -15,7 +15,8 @@ import (
 )
 
 // Wait/escalation timings (vars: tests shorten them; the defaults bound the
-// restart to ~45s worst case — graceful drain of long SSE, then signals).
+// restart to ~45s worst case — graceful drain of long SSE, then the hard
+// stop: SIGTERM→SIGKILL on unix, TerminateProcess on windows).
 var (
 	portWait  = 10 * time.Second // /admin/stop → port closed
 	termWait  = 2 * time.Second  // SIGTERM → port closed
@@ -41,7 +42,8 @@ func ResetSpawnForTest() { spawnFn = spawn.SpawnDetached }
 
 // HTTPDaemon — the Daemon implementation: restart = stop + detached spawn
 // with launch params + health wait; stop = graceful /admin/stop with a
-// signal escalation (a hung SSE stream can hold the graceful drain forever).
+// hard-stop escalation — signals on unix, TerminateProcess on windows (a
+// hung SSE stream can hold the graceful drain forever).
 type HTTPDaemon struct {
 	cfg *config.Config
 }
@@ -132,12 +134,14 @@ func (d *HTTPDaemon) Stop(ctx context.Context) error {
 	if !spawn.HealthCheck(base, time.Second) {
 		return nil
 	}
-	// ownsCCX, not pidAlive: signal-0 counts ANY live process as the owner
-	// (a foreign process even passes via EPERM), so pidAlive alone lets a
-	// stale pidfile whose pid was REUSED by an unrelated process pass the
-	// gate — /admin/stop would then reach a foreign daemon, the very
-	// incident class this gate exists for. A SIGKILLed daemon leaves its
-	// pidfile behind (its defer never runs), making stale pidfiles routine.
+	// ownsCCX, not pidAlive: the liveness probe (signal-0 on unix,
+	// OpenProcess on windows) counts ANY live process as the owner (a
+	// foreign process even passes: EPERM on unix, ERROR_ACCESS_DENIED on
+	// windows), so pidAlive alone lets a stale pidfile whose pid was REUSED
+	// by an unrelated process pass the gate — /admin/stop would then reach
+	// a foreign daemon, the very incident class this gate exists for. A
+	// hard-killed daemon leaves its pidfile behind (its defer never runs),
+	// making stale pidfiles routine.
 	if pid, ok := d.readPid(); !ok || !ownsCCX(pid) {
 		return fmt.Errorf(
 			"refusing to stop the daemon on port %d: it is not owned by %s (no live pid in daemon.pid) — a foreign CCX_HOME's daemon",
@@ -155,7 +159,8 @@ func (d *HTTPDaemon) Stop(ctx context.Context) error {
 }
 
 // postStop fires the graceful-shutdown request; the status is ignored — the
-// port wait and the signal escalation are the real enforcement.
+// port wait and the hard-stop escalation (signals on unix, TerminateProcess
+// on windows) are the real enforcement.
 func (d *HTTPDaemon) postStop(ctx context.Context, base string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/admin/stop", nil)
 	if err != nil {
@@ -186,7 +191,7 @@ func (d *HTTPDaemon) waitPortClosed(ctx context.Context, base string, budget tim
 	}
 }
 
-// readPid parses daemon.pid; any failure means "nothing to signal".
+// readPid parses daemon.pid; any failure means "nothing to kill".
 func (d *HTTPDaemon) readPid() (int, bool) {
 	raw, err := os.ReadFile(filepath.Join(d.cfg.Home, "daemon.pid")) //nolint:gosec // fixed path
 	if err != nil {

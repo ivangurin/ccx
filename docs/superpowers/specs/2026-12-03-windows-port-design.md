@@ -35,7 +35,10 @@ and the `ownsCCX` identity check need windows counterparts too.
 ## Non-goals
 
 - No public packaging channels (scoop manifest, winget, Chocolatey).
-- No installer/MSI and no PATH-editing script — the owner manages PATH.
+- No installer/MSI. (Superseded 2026-12-03, owner request — Task 13: the
+  windows `install.ps1`/`uninstall.ps1` DO ship, PATH-editing included;
+  the manual zip download stays the documented fallback. The original
+  "no PATH-editing script — the owner manages PATH" line is void.)
 - No windows-runner test runs in CI: tests keep running on darwin;
   windows-only code paths are compile-checked, behavior is verified
   live on the target machine (see checklist).
@@ -187,9 +190,16 @@ SIGKILL). No code change.
 
 ### 6. TUI
 
-`x/term.MakeRaw` supports windows console handles, and the TUI input is
-`os.Stdin` with a numbered fallback when raw mode fails — expected to
-work unchanged; verify live, the fallback is the degradation path.
+Correction of the original premise (peer review, 2026-12-03):
+`x/term.MakeRaw` on windows drives the INPUT handle and SUCCEEDS — the
+numbered fallback is unreachable there. The real gap was
+ENABLE_VIRTUAL_TERMINAL_PROCESSING on the OUTPUT handle, which classic
+conhost defaults OFF and nobody set — the repaint sequences would print
+as raw characters. That gap is the console package's job (Task 14): VT
+output mode plus the UTF-8 codepages, prepared globally from
+`cli.Execute` with a restore on exit (final-review ruling, 2026-12-04).
+What stays live-verify-only: rendering in both conhost and Windows
+Terminal on the machine's default codepage.
 
 ### 7. ccx update (owner decision, 2026-12-03 — WINDOWS-ONLY command)
 
@@ -229,6 +239,10 @@ the self-replace tail carry `//go:build windows`.
   a running image, so a skipped stop cannot brick the binary. Any
   network, verification, or extraction failure exits before the daemon
   stop: no half-swap.
+- Post-swap (fix round 2, 2026-12-03): the tail restarts the daemon for
+  the state.json provider, best-effort — a failed restart does not fail
+  the update; the closing output carries the recovery hint (`ccx use
+  <provider>`) instead.
 - This one-OS command split is the owner's explicit exception to the
   anti-goal on OS divergence.
 

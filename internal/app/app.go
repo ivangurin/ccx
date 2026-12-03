@@ -9,7 +9,8 @@
 //
 // One operation per file: app.go (the App type + Run, the startup
 // orchestrator), acquire_lock.go, pidfile.go, self_check.go,
-// resolve_listen_port.go.
+// resolve_listen_port.go, snapshot_unix.go / snapshot_windows.go (the
+// per-OS launch snapshot).
 package app
 
 import (

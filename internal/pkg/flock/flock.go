@@ -1,6 +1,8 @@
-// Package flock — file locks on unix flock(2). The mutex file lives forever
-// (not deleted on Unlock): deleting it while someone else waits is a "lock on
-// the old inode" race; a permanent file excludes it by construction.
+// Package flock — file locks over one permanent mutex file, per-OS behind
+// build tags: unix flock(2) (flock_unix.go) and windows LockFileEx
+// (flock_windows.go). The mutex file lives forever (not deleted on Unlock):
+// deleting it while someone else waits is a "lock on the old inode" race; a
+// permanent file excludes it by construction.
 package flock
 
 import (
@@ -19,7 +21,8 @@ var (
 )
 
 // Lock — a held file lock. The owning process's death releases the lock
-// automatically (the kernel closes the fd) — stale locks are impossible.
+// automatically (the kernel closes the descriptor) — stale locks are
+// impossible.
 type Lock struct {
 	file *os.File
 }
@@ -77,7 +80,8 @@ func LockWait(path string, timeout time.Duration) (*Lock, error) {
 	}
 }
 
-// Unlock releases the lock (closing the fd drops the flock).
+// Unlock releases the lock (closing the file drops the OS-level lock — the
+// flock on unix, the LockFileEx byte range on windows).
 func (l *Lock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil

@@ -12,8 +12,9 @@ import (
 )
 
 // runStop — ccx stop: graceful /admin/stop with the switcher's shutdown
-// ladder (port wait → SIGTERM/SIGKILL escalation by the pidfile — a hung SSE
-// stream can hold the graceful drain forever). Reusing the daemon client's
+// ladder (port wait → hard-stop escalation by the pidfile — SIGTERM/SIGKILL
+// on unix, TerminateProcess on windows; a hung SSE stream can hold the
+// graceful drain forever). Reusing the daemon client's
 // Stop keeps one implementation of the ladder; a daemon that survives it
 // fails the command: exit 0 "still responding" told scripts the port was
 // free while the next spawn then lost the lock race.

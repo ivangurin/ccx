@@ -51,6 +51,9 @@ func swapImage(target string, data []byte) error {
 	// way; the aside below fails loudly if the name stays taken
 	_ = os.Remove(old)
 
+	// os.CreateTemp creates 0600 — windows ignores unix exec bits, but a
+	// hypothetical future unix caller would land a non-executable binary
+	// (windows-only today: the caller, replaceSelf, is windows-tagged).
 	tmp, err := os.CreateTemp(filepath.Dir(target), "ccx-update-*")
 	if err != nil {
 		return fmt.Errorf("update: temp: %w", err)
