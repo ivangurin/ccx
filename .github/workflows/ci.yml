@@ -34,3 +34,18 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errs) | Out-Null
             if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
           }
+  windows-test:
+    runs-on: windows-latest
+    # non-gating signal: see the step comment below
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # First execution of the windows code paths anywhere: the suite's
+      # unix fixtures (the ps-based ownership-gate fixtures) may fail on
+      # windows — failures are evidence for the plan's live checklist,
+      # informational, not a broken build. Hence continue-on-error above.
+      - name: Test suite
+        run: go test ./... -count=1
