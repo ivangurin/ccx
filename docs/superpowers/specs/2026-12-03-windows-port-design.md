@@ -211,14 +211,21 @@ the self-replace tail carry `//go:build windows`.
 - Asset pick: `ccx-windows-<goarch>-<tag>.zip` (the command only ever
   runs on windows, so no GOOS→asset-name aliasing exists).
 - The core verifies the download against `SHA256SUMS.txt` from the same
-  release, refusing a mismatch BEFORE any local side effect.
+  release, refusing a mismatch BEFORE any local side effect — the sums
+  cover the ZIP asset itself, so verification runs on the zip bytes.
+- Extraction (amendment 2026-12-03, after the Task 8 implementer caught
+  the gap): after verification, `updater.ExtractExe` (stdlib
+  `archive/zip`) extracts the zip's ROOT `ccx.exe` entry — the bytes
+  that reach the image slot; a zip without that entry is an error
+  naming the entries found. No extraction, no install.
 - The windows tail: stop the daemon best-effort (the home-scoped
   ownership gate as in `ccx stop`; quiet when not running, an error on
-  a foreign daemon) → replace the image at `os.Executable()` via
-  rename-aside (`ccx.exe` → `ccx.exe.old`, new in place, old deleted
-  best-effort) — rename-aside succeeds even against a running image, so
-  a skipped stop cannot brick the binary. Any network or verification
-  failure exits before the daemon stop: no half-swap.
+  a foreign daemon) → replace the image at `os.Executable()` with the
+  EXTRACTED bytes via rename-aside (`ccx.exe` → `ccx.exe.old`, new in
+  place, old deleted best-effort) — rename-aside succeeds even against
+  a running image, so a skipped stop cannot brick the binary. Any
+  network, verification, or extraction failure exits before the daemon
+  stop: no half-swap.
 - This one-OS command split is the owner's explicit exception to the
   anti-goal on OS divergence.
 

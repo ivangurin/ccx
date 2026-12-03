@@ -400,7 +400,7 @@ func snapshotKV(debug bool) []any {
   - no asset for the arch (server without windows zips) → exit 1, nothing replaced.
 
 - [ ] **Step 2: Run** `go test ./internal/cli/ -count=1 -run TestUpdateFlow` — FAIL (`undefined: updateFlow`).
-- [ ] **Step 3: Implement `command_update.go`** — updateFlow in the spec's order (fetch → NeedsUpdate gate → PickAsset → Download → FetchSums → Verify → replace) with the exact user messages: `ccx is up to date (<tag>)`; `current build is dev — installing <tag>`; `updated to <tag> — restart the daemon to pick it up` (a running daemon keeps the OLD image until restarted). `runUpdate` = `updateFlow(ctx, updater.NewService(nil, ""), Version, replaceSelf, stdout)` with a short `-run`-style comment.
+- [ ] **Step 3: Implement `command_update.go`** — updateFlow in the spec's order (fetch → NeedsUpdate gate → PickAsset → Download → FetchSums → Verify → **ExtractExe → replace**, the amendment of 2026-12-03: the sums cover the ZIP asset itself, so verify the zip bytes first, then extract the root `ccx.exe` entry via `updater.ExtractExe` and hand the EXTRACTED bytes to replace) with the exact user messages: `ccx is up to date (<tag>)`; `current build is dev — installing <tag>`; `updated to <tag> — restart the daemon to pick it up` (a running daemon keeps the OLD image until restarted). `runUpdate` = `updateFlow(ctx, updater.NewService(nil, ""), Version, replaceSelf, stdout)` with a short `-run`-style comment.
 
 - [ ] **Step 4: Run** the updateFlow tests — PASS.
 
