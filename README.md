@@ -126,6 +126,14 @@ from [GitHub releases](https://github.com/ivangurin/ccx/releases), unzip,
 put `ccx.exe` on PATH — exactly what the script above automates (target
 dir and the USER-scope PATH entry included).
 
+If PowerShell refuses to run the downloaded script (`running scripts is
+disabled on this system` — ExecutionPolicy), run it as `powershell
+-NoProfile -ExecutionPolicy Bypass -File install.ps1`; if SmartScreen
+warns on the first `ccx.exe` run (the release binary is unsigned), pick
+"More info → Run anyway". Corporate proxies: ccx reads proxy settings
+only from the environment (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`) — set
+them as user environment variables if the machine needs a proxy.
+
 Updating: `ccx update` is the everyday updater (windows only). It fetches
 the latest release, verifies the checksum, replaces itself in place — the
 daemon is stopped for the swap and restarted after — and prints
