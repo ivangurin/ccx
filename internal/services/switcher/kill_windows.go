@@ -13,16 +13,27 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// pidAlive — OpenProcess probe: a live pid answers; ERROR_ACCESS_DENIED
-// means it exists but is foreign/protected (the EPERM branch's twin). A
-// gone pid answers ERROR_INVALID_PARAMETER.
+// pidAlive — OpenProcess + zero-timeout wait probe: ERROR_ACCESS_DENIED
+// means the pid exists but is foreign/protected (the EPERM branch's twin),
+// a gone pid answers ERROR_INVALID_PARAMETER. OpenProcess alone also
+// succeeds for a process that has TERMINATED while someone still holds a
+// handle to it (the unix zombie twin), so aliveness is decided by a wait on
+// the SYNCHRONIZE-opened handle: WAIT_OBJECT_0 = terminated, WAIT_TIMEOUT =
+// still running, any other result keeps the conservative alive answer.
 func pidAlive(pid int) bool {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // pid from our own pidfile
 	if err != nil {
 		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
 	}
+	ev, _ := windows.WaitForSingleObject(h, 0)
 	_ = windows.CloseHandle(h)
+	if ev == windows.WAIT_OBJECT_0 {
+		return false // the handle is signaled: the process has terminated
+	}
 
+	// WAIT_TIMEOUT = still running. Any other wait result (a wait failure)
+	// also lands here on purpose: a false "dead" would break the drain wait,
+	// a false "alive" only costs poll time.
 	return true
 }
 
@@ -46,8 +57,28 @@ func ownsCCX(pid int) bool {
 		return false
 	}
 	path := windows.UTF16ToString(buf[:size])
+	name := filepath.Base(path)
+	// after a ccx update the OLD image lives on as ccx.exe.old (the
+	// rename-aside), and a hung daemon may still run from it (replaceSelf
+	// stops the daemon only when /health answers) — strip a trailing .old
+	// so such a process stays killable by the next stop/drain ladder. The
+	// pidfile remains the primary gate; this only widens the name check to
+	// the previous update's image.
+	if n := len(name) - len(".old"); n > 0 && strings.EqualFold(name[n:], ".old") {
+		name = name[:n]
+	}
+	// os.Executable, NOT os.Args[0]: the invoked command may be a bare
+	// "ccx" (cmd.exe resolves the .exe itself) while the image name is
+	// always the real "ccx.exe" — an Args[0]-based comparison would read
+	// every such daemon as foreign and make Stop refuse. os.Executable is
+	// the running process's real image path, so the basenames match
+	// however the caller was invoked.
+	self, exeErr := os.Executable()
+	if exeErr != nil {
+		return false // cannot establish our own name — the gate fails closed
+	}
 
-	return strings.EqualFold(filepath.Base(path), filepath.Base(os.Args[0]))
+	return strings.EqualFold(name, filepath.Base(self))
 }
 
 // hardKill — TerminateProcess (exit code 1) for a daemon that overran its
