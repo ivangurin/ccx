@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/ivangurin/ccx/internal/pkg/console"
 )
 
 // ANSI color codes (SGR): green for pass, red for fail, yellow for running.
@@ -43,8 +45,13 @@ type ModelKey struct {
 }
 
 // NewRenderer builds the renderer; tty must reflect whether w is a terminal
-// (caller detects it — the tester stays tty-agnostic for tests).
+// (caller detects it — the tester stays tty-agnostic for tests). This is the
+// render entry: Prepare runs ONCE here, before any frame — windows conhost
+// needs the VT output bit and the UTF-8 codepage on first (the pipe path's
+// non-ASCII glyphs garble under the OEM codepage too); a no-op elsewhere.
 func NewRenderer(w io.Writer, tty bool) *Renderer {
+	console.Prepare()
+
 	return &Renderer{
 		w:        w,
 		tty:      tty,

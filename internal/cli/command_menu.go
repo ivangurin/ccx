@@ -7,6 +7,7 @@ import (
 
 	"github.com/ivangurin/ccx/internal/config"
 	"github.com/ivangurin/ccx/internal/models"
+	"github.com/ivangurin/ccx/internal/pkg/console"
 	"github.com/ivangurin/ccx/internal/pkg/jsonfile"
 	"github.com/ivangurin/ccx/internal/pkg/tui"
 )
@@ -33,6 +34,9 @@ func runMenu(_ []string, stdout io.Writer) int {
 
 	defProfile := activeProfileIndex(cfg, providers)
 	next := menuStages(providers, defProfile)
+	// windows conhost needs VT output + UTF-8 flipped on before the first
+	// frame (MakeRaw covers the input side only) — a no-op everywhere else
+	console.Prepare()
 	chosen, err := tui.SelectStaged(next, os.Stdin, stdout)
 	if err != nil || len(chosen) == 0 {
 		return 0
