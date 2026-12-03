@@ -5,11 +5,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 
 	"github.com/ivangurin/ccx/internal/config"
 )
 
-// runEdit — ccx edit: open providers.json in $EDITOR (default vi, as in bash).
+// runEdit — ccx edit: open providers.json in $EDITOR (default: notepad on
+// windows, vi elsewhere — as in bash).
 func runEdit(_ []string, stdout io.Writer) int {
 	cfg, err := config.NewFromEnv()
 	if err != nil {
@@ -27,6 +29,9 @@ func runEdit(_ []string, stdout io.Writer) int {
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
 		editor = "vi"
+		if runtime.GOOS == "windows" {
+			editor = "notepad"
+		}
 	}
 	cmd := exec.Command(editor, path) //nolint:gosec // EDITOR is the owner's deliberate choice
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

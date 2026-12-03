@@ -157,24 +157,30 @@ func authCodex(cfg *config.Config, key string, stdout io.Writer) int {
 	return 0
 }
 
-// openBrowser opens the URL in the desktop browser (darwin `open`, the
-// XDG world's `xdg-open`).
+// openBrowser opens the URL in the desktop browser: darwin `open`, windows
+// `rundll32` (no shell — `cmd /c start` mangles `&` in authorize URLs), the
+// XDG world's `xdg-open`.
 func openBrowser(url string) error {
-	opener := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		opener = "open"
+	var argv []string
+	switch runtime.GOOS {
+	case "darwin":
+		argv = []string{"open", url}
+	case "windows":
+		argv = []string{"rundll32", "url.dll,FileProtocolHandler", url}
+	default:
+		argv = []string{"xdg-open", url}
 	}
 
-	return launchOpener(opener, url)
+	return launchOpener(argv...)
 }
 
-// launchOpener starts the opener and reaps it in the background: `open`
-// exits right after handing off to the browser, and an unreaped child would
-// sit as a zombie for the login's whole 15-minute wait. A blocking Wait
-// would tie the login to the opener's lifetime — the goroutine keeps the
-// login independent.
-func launchOpener(opener, url string) error {
-	cmd := exec.Command(opener, url) //nolint:gosec // fixed opener, argument is a URL
+// launchOpener starts the opener (argv[0] is the program) and reaps it in
+// the background: `open` exits right after handing off to the browser, and
+// an unreaped child would sit as a zombie for the login's whole 15-minute
+// wait. A blocking Wait would tie the login to the opener's lifetime — the
+// goroutine keeps the login independent.
+func launchOpener(argv ...string) error {
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // fixed opener, argument is a URL
 	if err := cmd.Start(); err != nil {
 		return err
 	}
