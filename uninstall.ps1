@@ -84,23 +84,98 @@ if ((Test-Path -LiteralPath $binDir -PathType Container) -and
 }
 
 # The PATH strip rides the dir removal (USER scope only - the scope
-# install.ps1 wrote) and only when the entry is actually present: the .NET
-# User-scope API rewrites the whole value, so an absent entry must not
-# cost a rewrite.
+# install.ps1 wrote) and only when the entry is actually present - an
+# absent entry must not cost a rewrite. The same raw-registry mechanics
+# as install.ps1: the value is read RAW (DoNotExpandEnvironmentNames)
+# and written back with its kind preserved, because the .NET User-scope
+# API rewrites the EXPANDED text and would flatten %VAR% references
+# other tools keep in the Path. An entry counts as the binDir entry
+# when its RAW or its EXPANDED form matches (an expandable
+# %USERPROFILE%\bin entry resolves to binDir); only an expandable
+# value's entries expand for readers, so the per-entry expansion runs
+# solely under that kind - the same semantics the .NET read applies.
 if ($dirRemoved) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $stripped = $false
-    if ($userPath) {
+    $rawPath = $null
+    $pathKind = [Microsoft.Win32.RegistryValueKind]::String
+    try {
+        $roKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+        if ($null -ne $roKey) {
+            $rawPath = $roKey.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($null -ne $rawPath) {
+                $pathKind = $roKey.GetValueKind('Path')
+            }
+            $roKey.Close()
+        }
+    } catch {
+        throw "uninstall.ps1: could not read the user PATH: $($_.Exception.Message)"
+    }
+    $expandedPath = $null
+    try { $expandedPath = [Environment]::GetEnvironmentVariable('Path', 'User') } catch { }
+    $onPath = $false
+    foreach ($entry in "$rawPath;$expandedPath".Split(';')) {
+        if ($entry.Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')) {
+            $onPath = $true
+            break
+        }
+    }
+    if ($onPath -and $rawPath) {
         $kept = @()
-        foreach ($entry in $userPath.Split(';')) {
-            if ($entry.Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')) {
+        $stripped = $false
+        foreach ($entry in $rawPath.Split(';')) {
+            $isBinDir = $entry.Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')
+            if (-not $isBinDir -and $pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+                $isBinDir = [Environment]::ExpandEnvironmentVariables($entry).Trim().TrimEnd('\') -ieq $binDir.TrimEnd('\')
+            }
+            if ($isBinDir) {
                 $stripped = $true
                 continue
             }
             $kept += $entry
         }
         if ($stripped) {
-            [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
+            $newPath = ($kept -join ';')
+            $writeKind = [Microsoft.Win32.RegistryValueKind]::String
+            if ($pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString -or "$rawPath" -like '*%*') {
+                $writeKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+            }
+            try {
+                $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+                if ($null -eq $envKey) {
+                    $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+                }
+                if ($null -eq $envKey) {
+                    throw 'the HKCU Environment key is not writable'
+                }
+                try {
+                    if ($newPath) {
+                        # one SetValue writes the whole value - a failure
+                        # leaves the old Path in place, never half-written
+                        $envKey.SetValue('Path', $newPath, $writeKind)
+                    } else {
+                        # stripping the last entry empties the value -
+                        # delete it, the .NET API's own empty-string
+                        # semantics on its writes
+                        $envKey.DeleteValue('Path', $false)
+                    }
+                } finally {
+                    $envKey.Close()
+                }
+            } catch {
+                throw "uninstall.ps1: could not update the user PATH: $($_.Exception.Message)"
+            }
+            # the raw registry write skips the .NET API's settings-change
+            # broadcast - send WM_SETTINGCHANGE by hand, best effort
+            # (HWND_BROADCAST, lParam 'Environment', SMTO_ABORTIFHUNG, 5s)
+            try {
+                if (-not ('ccxUninstall.NativeMethods' -as [type])) {
+                    Add-Type -Namespace ccxUninstall -Name NativeMethods -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+                }
+                $broadcastResult = [UIntPtr]::Zero
+                [ccxUninstall.NativeMethods]::SendMessageTimeout([IntPtr]0xFFFF, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$broadcastResult) | Out-Null
+            } catch { }
             Write-Host "Removed $binDir from the user PATH"
         }
     }
