@@ -50,3 +50,9 @@ func SetCopilotAuthClientForTest(fake copilotAuthClient) (restore func(), storeA
 
 // LaunchOpenerForTest re-exports the opener launcher (tests only).
 var LaunchOpenerForTest = launchOpener
+
+// UpdateFlowForTest re-exports the update orchestration seam (tests only).
+var UpdateFlowForTest = updateFlow
+
+// ReplaceSelfForTest re-exports the per-OS self-replace seam (tests only).
+var ReplaceSelfForTest = replaceSelf

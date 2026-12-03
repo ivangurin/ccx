@@ -164,6 +164,11 @@ func newRootCmd(stdout io.Writer) *cobra.Command {
 
 	root.AddCommand(use, list, status, newTestCmd(stdout), newInitCmd(stdout), edit,
 		newServeCmd(), stop, restore, auth, version)
+	// windows-only command (the self-replace tail); nil on the other OSes —
+	// there `ccx update` rides the provider shortcut instead
+	if u := newUpdateCmd(stdout); u != nil {
+		root.AddCommand(u)
+	}
 
 	return root
 }
