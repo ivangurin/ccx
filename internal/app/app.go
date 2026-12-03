@@ -96,23 +96,10 @@ func (a *App) Run(ctx context.Context, opts ServeOptions) error {
 	// the launch snapshot: a silently dying daemon leaves forensics with
 	// questions about its environment — the parent, the session, the fd
 	// ceiling — answer them up front in daemon-*.log (2026-11-09 hunt).
-	var nofile uint64
-	var rl syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err == nil {
-		nofile = rl.Cur
-	}
-	sid, sidErr := syscall.Getsid(os.Getpid())
-	if sidErr != nil {
-		sid = -1
-	}
-	log.Info(
-		"daemon launch",
-		"pid", os.Getpid(),
-		"ppid", os.Getppid(),
-		"sid", sid,
-		"rlimit_nofile", nofile,
-		"debug", opts.Debug,
-	)
+	// Per-OS (snapshot_*.go): unix answers sid+rlimit via x/sys/unix
+	// (compiles on linux too — stdlib syscall.Getsid is darwin-only),
+	// windows logs what it answers.
+	log.Info("daemon launch", snapshotKV(opts.Debug)...)
 
 	// per-request usage rides the unified daemon log (kind=usage JSONL lines;
 	// counts and timings only; Noop outside serve mode, tests swap it). The
