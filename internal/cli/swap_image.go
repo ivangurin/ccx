@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,8 +17,10 @@ import (
 // cannot be cleaned after the swap (the updating process itself still
 // runs the renamed image, and windows holds that name), so the next
 // update's pre-aside remove is its cleaner. Any failure leaves the target
-// either untouched or restored — never missing (no-half-swap). Both
-// renames ride jsonfile.RenameWithRetry — the ONE atomic-rename
+// either untouched or restored — never missing while the rollback can
+// still land (no-half-swap; a rollback that fails even retried names the
+// .old spot in its error instead). All renames — aside, swap-in,
+// rollback — ride jsonfile.RenameWithRetry, the ONE atomic-rename
 // implementation (its sharing-violation retry covers an AV/indexer or a
 // still-draining daemon holding a name). Portable on purpose: the
 // mechanics are OS-neutral file ops, only the caller (replaceSelf) is
@@ -50,7 +53,18 @@ func swapImage(target string, data []byte) error {
 		return fmt.Errorf("update: aside: %w", err)
 	}
 	if err := jsonfile.RenameWithRetry(tmpName, target); err != nil {
-		_ = os.Rename(old, target) // rollback: the old binary back in place
+		// The rollback rides the retry because it is the dance's MOST
+		// AV-exposed rename: the .old image is the previous update's
+		// freshly-written file (unknown hash, a scanner-tracked subject)
+		// AND it was just renamed aside — a move is exactly what re-opens
+		// a name for scanning. A spurious sharing violation is most likely
+		// HERE, and a failure here does not just fail the update, it
+		// leaves the target MISSING. The retry absorbs the short hold; if
+		// even it fails, the error must say where the old binary sits.
+		if rbErr := jsonfile.RenameWithRetry(old, target); rbErr != nil {
+			return fmt.Errorf("update: swap failed and rollback failed — %s may be MISSING; the old binary is at %s.old: %w",
+				target, target, errors.Join(err, rbErr))
+		}
 
 		return fmt.Errorf("update: swap: %w", err)
 	}

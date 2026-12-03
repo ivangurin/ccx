@@ -290,7 +290,9 @@ func TestReplaceSelf_NonWindowsStubRefuses(t *testing.T) {
 // 2): a real target file in a temp dir, no daemon, no os.Executable. What
 // stays darwin-untestable: the true rollback line (aside succeeded, swap
 // rename failed — no injection point on darwin once the target is renamed
-// away) and the windows fact that the post-swap .old remove fails because
+// away; it rides RenameWithRetry like the dance's other renames now, and
+// a rollback that fails even retried names the .old spot in its error)
+// and the windows fact that the post-swap .old remove fails because
 // THIS process holds the renamed image.
 
 // The happy swap: the target's bytes become data, nothing lingers — the
