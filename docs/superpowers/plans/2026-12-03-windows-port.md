@@ -572,6 +572,39 @@ jobs:
 
 - [ ] **Step 3: Commit** — `git add go.mod && git commit -m "ccx: toolchain 1.27.3 → 1.27.4"`
 
+### Task 13: Windows install and uninstall scripts (owner request, 2026-12-03)
+
+**Files:**
+- Create: `install.ps1`, `uninstall.ps1` (repo root, next to install.sh/uninstall.sh; the mac scripts stay untouched)
+
+**Interfaces:** none in code; the scripts speak the SAME release contract as Tasks 8/9 (`ccx-windows-<arch>-<tag>.zip`, `ccx.exe` at zip root, `SHA256SUMS.txt`). Their local gate is the ci.yml pwsh parse step (Task 10 amendment) plus the live checklist on the target machine — no PowerShell on the dev Mac by design.
+
+- [ ] **Step 1: `install.ps1`** — params `-Tag` (default `latest`) and `-Arch` (default: `$env:PROCESSOR_ARCHITECTURE` mapped `AMD64`→`amd64`, `ARM64`→`arm64`, else hard error). Target dir `$HOME\bin` (created; idempotent — re-running updates in place). Flow: TLS 1.2 best-effort for PS 5.1 → if `$HOME\bin\ccx.exe` exists, best-effort `ccx stop` (a live daemon locks the image) → GitHub API `releases/latest` (or `releases/tags/<Tag>`; User-Agent header — the API requires one) → download `ccx-windows-<arch>-<tag>.zip` + `SHA256SUMS.txt` into a temp dir → verify the zip's `Get-FileHash` against the sums line (mismatch → fail, temp cleaned, nothing installed) → `Expand-Archive` → `ccx.exe` → `$HOME\bin\ccx.exe` → add `$HOME\bin` to the USER Path via `[Environment]::SetEnvironmentVariable(..., 'User')` when absent → print «restart your terminal, then `ccx version`».
+- [ ] **Step 2: `uninstall.ps1`** — best-effort `ccx stop` → remove `$HOME\bin\ccx.exe` and `ccx.exe.old` → if `$HOME\bin` is now EMPTY, remove the dir AND strip it from the USER Path; otherwise keep it with a note → print the data note: if ccx currently manages `settings.json`, run `ccx restore` first; `%USERPROFILE%\.ccx` is kept and must be deleted manually.
+- [ ] **Step 3: Validate** — no local pwsh: the gate is Task 10's ci.yml parse step + careful self-review; cross-check every URL/asset name against the Task 9 workflow's exact strings.
+- [ ] **Step 4: Commit** — `git add install.ps1 uninstall.ps1 && git commit -m "ci: windows install and uninstall PowerShell scripts"`
+
+### Task 10 amendment (same day): ci.yml syntax-gates the PowerShell scripts
+
+The `windows-build` job gains a step AFTER the go build:
+
+```yaml
+      - name: Syntax-check PowerShell scripts
+        shell: pwsh
+        run: |
+          foreach ($f in @('install.ps1', 'uninstall.ps1')) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          }
+```
+
+(GitHub ubuntu runners carry pwsh preinstalled; `shell: pwsh` works without any runner change. This task's own brief below stays; implement the parse step as part of ci.yml.)
+
+### Task 11 amendment: README windows subsection leads with the one-liners
+
+`powershell -c "irm https://raw.githubusercontent.com/ivangurin/ccx/main/install.ps1 | iex"` for install and the uninstall twin, manual zip download kept as the fallback path, `ccx update` named as the everyday updater.
+
 ## Live checklist (after merge, on the windows machine — from the spec)
 
-`ccx init` → `ccx use` direct anthropic → `ccx use` a translated provider (daemon spawns, `/health` answers, settings written) → mid-session switch back → `ccx auth codex` (browser + callback) → menu TUI arrows/filter → `ccx stop` (graceful via `/admin/stop`) → foreign-daemon refusal probe → `ccx update` end-to-end (second run: "up to date") → two parallel `ccx use` (LockFileEx contention shows the normal busy error) → a daemon from a moved ccx.exe copy is still stoppable → stop/restart invoked as BARE `ccx` from cmd.exe (argv[0] without `.exe` vs the image basename — ownsCCX may refuse; safe direction; a Task 3 review finding; possible later hardening: extension-tolerant basename match).
+`ccx init` → `ccx use` direct anthropic → `ccx use` a translated provider (daemon spawns, `/health` answers, settings written) → mid-session switch back → `ccx auth codex` (browser + callback) → menu TUI arrows/filter → `ccx stop` (graceful via `/admin/stop`) → foreign-daemon refusal probe → `ccx update` end-to-end (second run: "up to date") → two parallel `ccx use` (LockFileEx contention shows the normal busy error) → a daemon from a moved ccx.exe copy is still stoppable → stop/restart invoked as BARE `ccx` from cmd.exe (argv[0] without `.exe` vs the image basename — ownsCCX may refuse; safe direction; a Task 3 review finding; possible later hardening: extension-tolerant basename match) → `install.ps1` clean-machine run (PATH entry appears, `ccx version` answers) → `install.ps1` re-run (idempotent update in place) → `uninstall.ps1` (exe gone, PATH entry stripped on an emptied dir; data note printed).
