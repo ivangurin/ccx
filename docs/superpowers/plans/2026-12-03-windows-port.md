@@ -559,6 +559,19 @@ jobs:
 
 - [ ] **Step 4: Commit** — `git add README.md docs/superpowers/specs/2026-12-03-windows-port-design.md && git commit -m "docs: windows install and update in README; spec erratum on darwin update-command behavior"`
 
+### Task 12: toolchain bump to go 1.27.4 (owner request, 2026-12-03)
+
+**Files:**
+- Modify: `go.mod:3` (`go 1.27.3` → `go 1.27.4`)
+
+**Interfaces:** none. CI and release workflows read `go-version-file: go.mod`, so they follow automatically. No `toolchain` directive exists or is needed (the local toolchain is already go1.27.4).
+
+- [ ] **Step 1: Bump** the `go` directive in `go.mod` to `1.27.4`.
+
+- [ ] **Step 2: Verify** — `go mod tidy` produces no diff; `make test` PASS (coverage ≥80%); `GOOS=windows go build ./...` and `GOOS=linux go build ./...` both exit 0.
+
+- [ ] **Step 3: Commit** — `git add go.mod && git commit -m "ccx: toolchain 1.27.3 → 1.27.4"`
+
 ## Live checklist (after merge, on the windows machine — from the spec)
 
 `ccx init` → `ccx use` direct anthropic → `ccx use` a translated provider (daemon spawns, `/health` answers, settings written) → mid-session switch back → `ccx auth codex` (browser + callback) → menu TUI arrows/filter → `ccx stop` (graceful via `/admin/stop`) → foreign-daemon refusal probe → `ccx update` end-to-end (second run: "up to date") → two parallel `ccx use` (LockFileEx contention shows the normal busy error) → a daemon from a moved ccx.exe copy is still stoppable.
