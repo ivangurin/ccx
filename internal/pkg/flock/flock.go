@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 var (
@@ -35,19 +33,13 @@ func acquire(path string, nb bool) (*Lock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("flock: open %s: %w", path, err)
 	}
-	how := unix.LOCK_EX
-	if nb {
-		how |= unix.LOCK_NB
-	}
-	if err := unix.Flock(int(file.Fd()), how); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			_ = file.Close()
-
+	if err := lockFile(file, nb); err != nil {
+		_ = file.Close()
+		if errors.Is(err, ErrLocked) {
 			return nil, ErrLocked
 		}
-		_ = file.Close()
 
-		return nil, fmt.Errorf("flock: flock %s: %w", path, err)
+		return nil, fmt.Errorf("flock: lock %s: %w", path, err)
 	}
 
 	return &Lock{file: file}, nil
