@@ -4,34 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
-)
 
-// rename retry knobs mirror internal/pkg/jsonfile's (vars, not consts — a
-// future windows-side test may shorten them).
-var (
-	renameAttempts   = 3
-	renameRetryPause = 100 * time.Millisecond
+	"github.com/ivangurin/ccx/internal/pkg/jsonfile"
 )
-
-// renameRetry — os.Rename with a small sharing-violation retry (the jsonfile
-// pattern): on windows another process (AV, indexer — or a daemon still
-// draining after its stop) can hold the target open for a moment, and
-// MoveFileEx then answers a sharing violation. A unix rename error is real,
-// but retrying it is harmless.
-func renameRetry(oldpath, newpath string) error {
-	var err error
-	for attempt := 1; ; attempt++ {
-		err = os.Rename(oldpath, newpath)
-		if err == nil {
-			return nil
-		}
-		if attempt == renameAttempts {
-			return err
-		}
-		time.Sleep(renameRetryPause)
-	}
-}
 
 // swapImage — replace the file at target with data, mechanically: a temp
 // file in the target's directory (a rename needs the same volume), the
@@ -41,9 +16,12 @@ func renameRetry(oldpath, newpath string) error {
 // cannot be cleaned after the swap (the updating process itself still
 // runs the renamed image, and windows holds that name), so the next
 // update's pre-aside remove is its cleaner. Any failure leaves the target
-// either untouched or restored — never missing (no-half-swap). Portable
-// on purpose: the mechanics are OS-neutral file ops, only the caller
-// (replaceSelf) is windows-tagged.
+// either untouched or restored — never missing (no-half-swap). Both
+// renames ride jsonfile.RenameWithRetry — the ONE atomic-rename
+// implementation (its sharing-violation retry covers an AV/indexer or a
+// still-draining daemon holding a name). Portable on purpose: the
+// mechanics are OS-neutral file ops, only the caller (replaceSelf) is
+// windows-tagged.
 func swapImage(target string, data []byte) error {
 	old := target + ".old"
 	// a previous round's leftover: absent is the norm, a locked one (its
@@ -68,10 +46,10 @@ func swapImage(target string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("update: close: %w", err)
 	}
-	if err := renameRetry(target, old); err != nil {
+	if err := jsonfile.RenameWithRetry(target, old); err != nil {
 		return fmt.Errorf("update: aside: %w", err)
 	}
-	if err := renameRetry(tmpName, target); err != nil {
+	if err := jsonfile.RenameWithRetry(tmpName, target); err != nil {
 		_ = os.Rename(old, target) // rollback: the old binary back in place
 
 		return fmt.Errorf("update: swap: %w", err)

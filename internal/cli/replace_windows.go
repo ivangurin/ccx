@@ -78,11 +78,14 @@ func stateProviderOrPlaceholder(p *provider.Provider) string {
 // provider needs no daemon (the switcher's own rollback rule — settings
 // .json points straight at its upstream). A failure is a daemonNote
 // carrying the provider — updateFlow turns it into the recovery hint; the
-// update itself already succeeded.
+// update itself already succeeded. An unreadable or provider-less state
+// routes through stateProviderOrPlaceholder so the hint keeps a runnable
+// command shape (ccx use <provider>) instead of a bare "did not restart"
+// — the same rule the swap-failure path follows.
 func restartAfterUpdate(p *provider.Provider) error {
 	var state models.State
 	if err := jsonfile.ReadJSON(p.GetConfig().StatePath(), &state); err != nil || state.Provider == "" {
-		return daemonNote{failed: true}
+		return daemonNote{failed: true, provider: stateProviderOrPlaceholder(p)}
 	}
 	providers, err := config.LoadProviders(p.GetConfig().ProvidersPath())
 	if err != nil {

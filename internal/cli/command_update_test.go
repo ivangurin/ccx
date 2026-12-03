@@ -144,6 +144,7 @@ func TestUpdateFlow_Success(t *testing.T) {
 	require.Equal(t, 1, rec.calls)
 	require.Equal(t, exe, rec.data)
 	require.Contains(t, out.String(), updateTag)
+	require.Contains(t, out.String(), "fetching latest release…")
 	require.Contains(t, out.String(), "updated to "+updateTag)
 	require.Contains(t, out.String(), "the daemon was restarted")
 }

@@ -6,9 +6,17 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"time"
 
 	"github.com/ivangurin/ccx/internal/updater"
 )
+
+// updateTimeout — the update flow's whole network budget: the updater
+// rides http.DefaultClient (no deadline of its own), so a stalled CDN or
+// proxy connection must end the command with an error, not hang.
+//
+//nolint:unused // windows-only registration: its only consumer, runUpdate, is build-tagged out on other OSes (same shape as runUpdate's own nolint)
+const updateTimeout = 5 * time.Minute
 
 // daemonNote — the replace tail's daemon report, returned through the
 // error channel AFTER a successful image swap: the swap is done, so this
@@ -16,7 +24,9 @@ import (
 // prints the matching closing lines. failed=false: no restart was needed
 // (the daemon was not running, or the active provider is direct and needs
 // no daemon); failed=true: a restart was owed and did not happen, provider
-// is the recovery command's key ("" — state.json named no provider). A
+// is the recovery command's key (the literal <provider> placeholder when
+// state.json is unreadable or names none — the hint must stay a runnable
+// command shape, the same rule the swap-failure path follows). A
 // successful restart is reported as a plain nil instead. Defined untagged
 // so the portable updateFlow can read what the windows tail reports.
 type daemonNote struct {
@@ -43,7 +53,10 @@ func (n daemonNote) Error() string {
 //
 //nolint:unused // windows-only registration: newUpdateCmd (the only caller) is build-tagged out on other OSes
 func runUpdate(_ []string, stdout io.Writer) int {
-	return updateFlow(context.Background(), updater.NewService(nil, ""), Version, replaceSelf, stdout)
+	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
+	defer cancel()
+
+	return updateFlow(ctx, updater.NewService(nil, ""), Version, replaceSelf, stdout)
 }
 
 // updateFlow — the update orchestration, the testable seam: fetch the
@@ -61,6 +74,10 @@ func runUpdate(_ []string, stdout io.Writer) int {
 // needed, with the recovery hint when one is owed; anything else is a
 // real failure.
 func updateFlow(ctx context.Context, s *updater.Service, current string, replace func([]byte) error, stdout io.Writer) int {
+	// the line precedes the FIRST network call so a slow fetch has visible
+	// feedback instead of hang-looking silence; the tag only the answer
+	// carries, so the line names the request
+	fmt.Fprint(stdout, "fetching latest release…\n")
 	rel, err := s.FetchLatest(ctx)
 	if err != nil {
 		fmt.Fprintf(stdout, "ccx: %v\n", err)

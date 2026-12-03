@@ -8,14 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
-)
-
-// rename retry knobs are vars, not consts — a future windows-side test may
-// shorten them.
-var (
-	renameAttempts   = 3
-	renameRetryPause = 100 * time.Millisecond
 )
 
 // WriteAtomicJSON atomically writes v to path. perm is applied to the new
@@ -70,20 +62,7 @@ func WriteAtomicRaw(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("jsonfile: close %s: %w", tmpName, err)
 	}
-	for attempt := 1; ; attempt++ {
-		err = os.Rename(tmpName, path)
-		if err == nil {
-			break
-		}
-		// windows: another process (AV, indexer) can hold the target open
-		// for a moment — MoveFileEx then answers a sharing violation. A
-		// unix rename error is real, but retrying it is harmless.
-		if attempt == renameAttempts {
-			break
-		}
-		time.Sleep(renameRetryPause)
-	}
-	if err != nil {
+	if err := RenameWithRetry(tmpName, path); err != nil {
 		return fmt.Errorf("jsonfile: rename %s → %s: %w", tmpName, path, err)
 	}
 
