@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/ivangurin/ccx/internal/pkg/console"
 )
 
 // ANSI color codes (SGR): green for pass, red for fail, yellow for running.
@@ -45,13 +43,13 @@ type ModelKey struct {
 }
 
 // NewRenderer builds the renderer; tty must reflect whether w is a terminal
-// (caller detects it — the tester stays tty-agnostic for tests). This is the
-// render entry: Prepare runs ONCE here, before any frame — windows conhost
-// needs the VT output bit and the UTF-8 codepage on first (the pipe path's
-// non-ASCII glyphs garble under the OEM codepage too); a no-op elsewhere.
+// (caller detects it — the tester stays tty-agnostic for tests). Console
+// prep is NOT here anymore (final-review ruling, 2026-12-04): cli.Execute
+// prepares the console once for every command and restores it on exit —
+// one global call covers the tester, which runs inside `ccx test`. The
+// pipe path never needed it: Prepare returns early on a non-console and
+// pipes carry UTF-8 untouched.
 func NewRenderer(w io.Writer, tty bool) *Renderer {
-	console.Prepare()
-
 	return &Renderer{
 		w:        w,
 		tty:      tty,

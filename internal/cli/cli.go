@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/ivangurin/ccx/internal/pkg/console"
 	"github.com/spf13/cobra"
 )
 
@@ -29,7 +30,27 @@ func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code)
 var shortAliases = map[string]string{"-l": "list", "-s": "status", "-e": "edit"}
 
 // Execute runs the command; returns the process exit code.
+//
+// Console prep is GLOBAL with an undo (final-review ruling, 2026-12-04):
+// non-ASCII glyphs (—, ·, →, ★, ⚠) sit in everyday output — list/status/
+// help/update — and both conhost and Windows Terminal decode console output
+// with the console's OEM codepage by default, so scoping the prep to the
+// menu/tester render paths left day-one output mojibake everywhere else.
+// Prepare runs once here for every command; the deferred Restore puts the
+// codepages back on every exit path (windows-only pair, no-ops elsewhere —
+// Prepare also bails early on a non-console stdout, so the daemon child,
+// whose stdout is its log file, is untouched).
 func Execute(args []string, stdout io.Writer) int {
+	console.Prepare()
+	defer console.Restore()
+
+	return executeCobra(args, stdout)
+}
+
+// executeCobra — Execute's body after the console prep: the alias rewrite,
+// the root build, the run and the exit-code mapping (extracted so the
+// Prepare/Restore pair wraps every path, printing included).
+func executeCobra(args []string, stdout io.Writer) int {
 	if len(args) > 0 {
 		if full, ok := shortAliases[args[0]]; ok {
 			args = append([]string{full}, args[1:]...)
