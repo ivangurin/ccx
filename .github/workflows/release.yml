@@ -1,6 +1,9 @@
-# Release: a pushed v* tag builds darwin/arm64 + darwin/amd64 binaries and
-# attaches them to a generated GitHub Release as ccx-mac-<arch>-<tag>.zip
-# (tag verbatim, "v" included), then regenerates Formula/ccx.rb in the
+# Release: a pushed v* tag builds darwin/arm64 + darwin/amd64 and
+# windows/arm64 + windows/amd64 binaries and attaches them to a generated
+# GitHub Release as ccx-mac-<arch>-<tag>.zip and ccx-windows-<arch>-<tag>.zip
+# (tag verbatim, "v" included; the windows zips carry ccx.exe at the root,
+# the update command's contract), plus SHA256SUMS.txt over every zip — then
+# regenerates Formula/ccx.rb in the
 # ivangurin/homebrew-tap repository so `brew install ivangurin/tap/ccx`
 # tracks the latest release. The formula's version field strips the leading
 # "v" — the brew convention, so upgrade lines read 0.8.0 -> 0.9.0 like every
@@ -18,14 +21,14 @@ permissions:
   contents: write
 
 jobs:
-  release-macos:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Build darwin/arm64 and darwin/amd64
+      - name: Build darwin/arm64 and darwin/amd64, windows/arm64 and windows/amd64
         # the tag is baked into cli.Version: a released binary must not
         # answer "dev" to `ccx version`
         run: |
@@ -33,6 +36,9 @@ jobs:
             CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath \
               -ldflags "-X github.com/ivangurin/ccx/internal/cli.Version=${GITHUB_REF_NAME}" \
               -o "bin/ccx-$arch" ./cmd/ccx
+            CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath \
+              -ldflags "-X github.com/ivangurin/ccx/internal/cli.Version=${GITHUB_REF_NAME}" \
+              -o "bin/ccx-windows-$arch.exe" ./cmd/ccx
           done
       - name: Zip binaries to archive root
         # the archive carries the binary AS `ccx` — the formula's
@@ -40,12 +46,20 @@ jobs:
         run: |
           cp bin/ccx-arm64 ccx && zip -j "ccx-mac-arm64-${GITHUB_REF_NAME}.zip" ccx
           cp bin/ccx-amd64 ccx && zip -j "ccx-mac-amd64-${GITHUB_REF_NAME}.zip" ccx
+          cp bin/ccx-windows-arm64.exe ccx.exe && zip -j "ccx-windows-arm64-${GITHUB_REF_NAME}.zip" ccx.exe
+          cp bin/ccx-windows-amd64.exe ccx.exe && zip -j "ccx-windows-amd64-${GITHUB_REF_NAME}.zip" ccx.exe
+          # every zip of the release, explicit globs — SHA256SUMS.txt itself
+          # matches neither, so the sums never hash themselves
+          sha256sum ccx-mac-*.zip ccx-windows-*.zip > SHA256SUMS.txt
       - name: Create release with the artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME"
           "ccx-mac-arm64-${GITHUB_REF_NAME}.zip"
-          "ccx-mac-amd64-${GITHUB_REF_NAME}.zip" --generate-notes
+          "ccx-mac-amd64-${GITHUB_REF_NAME}.zip"
+          "ccx-windows-arm64-${GITHUB_REF_NAME}.zip"
+          "ccx-windows-amd64-${GITHUB_REF_NAME}.zip"
+          "SHA256SUMS.txt" --generate-notes
       - name: Regenerate tap formula
         env:
           # deploy key (write access to ivangurin/homebrew-tap only) — a
