@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/ivangurin/ccx/internal/config"
@@ -69,7 +68,7 @@ func SpawnDetached(cfg *config.Config, args ...string) (*Child, error) {
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // detach from the terminal group
+	detachCmd(cmd) // detach from the terminal group
 	cmd.Env = os.Environ()
 
 	if err := cmd.Start(); err != nil {
