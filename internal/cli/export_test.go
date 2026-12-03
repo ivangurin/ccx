@@ -56,3 +56,12 @@ var UpdateFlowForTest = updateFlow
 
 // ReplaceSelfForTest re-exports the per-OS self-replace seam (tests only).
 var ReplaceSelfForTest = replaceSelf
+
+// SwapImageForTest re-exports the portable image-swap mechanics (tests only).
+var SwapImageForTest = swapImage
+
+// DaemonNoteForTest builds the replace tail's daemon report (tests only) —
+// the note-path tests of updateFlow return it from their replace stubs.
+func DaemonNoteForTest(failed bool, provider string) error {
+	return daemonNote{failed: failed, provider: provider}
+}

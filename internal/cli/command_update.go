@@ -2,12 +2,38 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
 
 	"github.com/ivangurin/ccx/internal/updater"
 )
+
+// daemonNote — the replace tail's daemon report, returned through the
+// error channel AFTER a successful image swap: the swap is done, so this
+// never fails the update — updateFlow extracts it with errors.As and
+// prints the matching closing lines. failed=false: no restart was needed
+// (the daemon was not running, or the active provider is direct and needs
+// no daemon); failed=true: a restart was owed and did not happen, provider
+// is the recovery command's key ("" — state.json named no provider). A
+// successful restart is reported as a plain nil instead. Defined untagged
+// so the portable updateFlow can read what the windows tail reports.
+type daemonNote struct {
+	failed   bool
+	provider string
+}
+
+func (n daemonNote) Error() string {
+	if !n.failed {
+		return "no daemon restart was needed"
+	}
+	if n.provider != "" {
+		return "the daemon did not restart — run: ccx use " + n.provider
+	}
+
+	return "the daemon did not restart"
+}
 
 // runUpdate — the ccx update body: the production wiring of updateFlow —
 // the real GitHub endpoint, the baked Version as current, the per-OS
@@ -28,7 +54,12 @@ func runUpdate(_ []string, stdout io.Writer) int {
 // root ccx.exe — the bytes that reach the image slot (the amendment of
 // 2026-12-03). Both sit BEFORE replace and before any local side effect:
 // a mismatch or extraction failure aborts with exit 1 and the running
-// binary untouched — the no-half-swap rule.
+// binary untouched — the no-half-swap rule. The closing message follows
+// the replace tail's daemon report (fix round 2): nil — the daemon was
+// restarted after the swap (the windows tail brings it back for the
+// state.json provider); a daemonNote — no restart happened or none was
+// needed, with the recovery hint when one is owed; anything else is a
+// real failure.
 func updateFlow(ctx context.Context, s *updater.Service, current string, replace func([]byte) error, stdout io.Writer) int {
 	rel, err := s.FetchLatest(ctx)
 	if err != nil {
@@ -75,11 +106,25 @@ func updateFlow(ctx context.Context, s *updater.Service, current string, replace
 		return 1
 	}
 	if err := replace(exe); err != nil {
+		var note daemonNote
+		if errors.As(err, &note) {
+			// the swap succeeded — the note is only the daemon tail's
+			// report; a failed restart owes the user the recovery hint,
+			// not a failed update
+			if note.failed {
+				fmt.Fprintf(stdout, "ccx: %v\n", note)
+				fmt.Fprintf(stdout, "updated to %s — restart the daemon to pick it up\n", rel.TagName)
+			} else {
+				fmt.Fprintf(stdout, "updated to %s\n", rel.TagName)
+			}
+
+			return 0
+		}
 		fmt.Fprintf(stdout, "ccx: %v\n", err)
 
 		return 1
 	}
-	fmt.Fprintf(stdout, "updated to %s — restart the daemon to pick it up\n", rel.TagName)
+	fmt.Fprintf(stdout, "updated to %s — the daemon was restarted to pick it up\n", rel.TagName)
 
 	return 0
 }

@@ -1,0 +1,55 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// swapImage — replace the file at target with data, mechanically: a temp
+// file in the target's directory (a rename needs the same volume), the
+// target renamed aside (a rename succeeds even against a live image), the
+// temp renamed in, the aside rolled back if that fails. A .old left by a
+// PREVIOUS update round is removed before the aside — the CURRENT .old
+// cannot be cleaned after the swap (the updating process itself still
+// runs the renamed image, and windows holds that name), so the next
+// update's pre-aside remove is its cleaner. Any failure leaves the target
+// either untouched or restored — never missing (no-half-swap). Portable
+// on purpose: the mechanics are OS-neutral file ops, only the caller
+// (replaceSelf) is windows-tagged.
+func swapImage(target string, data []byte) error {
+	old := target + ".old"
+	// a previous round's leftover: absent is the norm, a locked one (its
+	// process still alive) is the next update's problem — silent either
+	// way; the aside below fails loudly if the name stays taken
+	_ = os.Remove(old)
+
+	tmp, err := os.CreateTemp(filepath.Dir(target), "ccx-update-*")
+	if err != nil {
+		return fmt.Errorf("update: temp: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+
+		return fmt.Errorf("update: write: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("update: close: %w", err)
+	}
+	if err := os.Rename(target, old); err != nil {
+		return fmt.Errorf("update: aside: %w", err)
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Rename(old, target) // rollback: the old binary back in place
+
+		return fmt.Errorf("update: swap: %w", err)
+	}
+	// best-effort and expected to fail on windows: THIS process still
+	// runs the renamed image, which holds the .old name — the NEXT
+	// update's pre-aside remove is what actually cleans it
+	_ = os.Remove(old)
+
+	return nil
+}

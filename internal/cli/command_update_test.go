@@ -16,8 +16,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -109,24 +112,27 @@ func (f updateFake) start(t *testing.T) (*updater.Service, []byte) {
 }
 
 // replaceRecorder — the replace seam under test: counts calls, captures
-// the bytes, always succeeds (the filesystem swap itself is windows-only
-// and not under test here).
+// the bytes, answers the injected error (nil by default — the filesystem
+// swap and the daemon restart themselves are windows-only and not under
+// test here).
 type replaceRecorder struct {
 	calls int
 	data  []byte
+	err   error
 }
 
 func (r *replaceRecorder) replace(data []byte) error {
 	r.calls++
 	r.data = data
 
-	return nil
+	return r.err
 }
 
 // The whole happy path: a newer tag, sums matching the served zip —
 // replace runs EXACTLY once with the EXTRACTED exe bytes (not the zip),
-// exit 0, and the output names the new tag and the restart hint (a
-// running daemon keeps serving the OLD image until restarted).
+// exit 0, and the output names the new tag and the daemon restart (the
+// windows tail brings the daemon back after the swap — a nil from the
+// seam is its success report).
 func TestUpdateFlow_Success(t *testing.T) {
 	s, exe := updateFake{}.start(t)
 	var rec replaceRecorder
@@ -139,7 +145,7 @@ func TestUpdateFlow_Success(t *testing.T) {
 	require.Equal(t, exe, rec.data)
 	require.Contains(t, out.String(), updateTag)
 	require.Contains(t, out.String(), "updated to "+updateTag)
-	require.Contains(t, out.String(), "restart the daemon")
+	require.Contains(t, out.String(), "the daemon was restarted")
 }
 
 // Review Focus #1: a sha mismatch aborts BEFORE replace — the downloaded
@@ -219,6 +225,53 @@ func TestUpdateFlow_ZipWithoutRootExe(t *testing.T) {
 	require.Contains(t, out.String(), "ccx.exe")
 }
 
+// Fix round 2, finding 2 — the restart-failed note: the swap succeeded,
+// the daemon did not come back. The update still succeeds (exit 0), the
+// output carries the warning with the recovery command and the manual
+// restart hint (the hint lives ONLY on this path).
+func TestUpdateFlow_RestartFailedNote(t *testing.T) {
+	s, _ := updateFake{}.start(t)
+	rec := replaceRecorder{err: cli.DaemonNoteForTest(true, "zai")}
+	var out bytes.Buffer
+
+	code := cli.UpdateFlowForTest(context.Background(), s, "0.0.1", rec.replace, &out)
+
+	require.Equal(t, 0, code)
+	require.Equal(t, 1, rec.calls)
+	require.Contains(t, out.String(), "ccx: the daemon did not restart — run: ccx use zai")
+	require.Contains(t, out.String(), "updated to "+updateTag+" — restart the daemon to pick it up")
+}
+
+// The no-daemon note: nothing was stopped, nothing restarted — plain
+// success, no restart claim, no hint.
+func TestUpdateFlow_NoDaemonNote(t *testing.T) {
+	s, _ := updateFake{}.start(t)
+	rec := replaceRecorder{err: cli.DaemonNoteForTest(false, "")}
+	var out bytes.Buffer
+
+	code := cli.UpdateFlowForTest(context.Background(), s, "0.0.1", rec.replace, &out)
+
+	require.Equal(t, 0, code)
+	require.Equal(t, 1, rec.calls)
+	require.Contains(t, out.String(), "updated to "+updateTag+"\n")
+	require.NotContains(t, out.String(), "restart")
+}
+
+// A plain error from the replace seam is still a failed update: exit 1 —
+// the daemonNote extraction must never swallow a real error.
+func TestUpdateFlow_ReplaceFailureFails(t *testing.T) {
+	s, _ := updateFake{}.start(t)
+	rec := replaceRecorder{err: errors.New("swap exploded")}
+	var out bytes.Buffer
+
+	code := cli.UpdateFlowForTest(context.Background(), s, "0.0.1", rec.replace, &out)
+
+	require.Equal(t, 1, code)
+	require.Equal(t, 1, rec.calls)
+	require.Contains(t, out.String(), "ccx: swap exploded")
+	require.NotContains(t, out.String(), "updated to")
+}
+
 // The non-windows replaceSelf stub answers "windows-only" and never
 // pretends to swap. The real self-replace is windows-tagged (it stops the
 // daemon and replaces the running image) — untestable here, skipped there.
@@ -230,4 +283,72 @@ func TestReplaceSelf_NonWindowsStubRefuses(t *testing.T) {
 	err := cli.ReplaceSelfForTest([]byte("nothing"))
 
 	require.ErrorContains(t, err, "windows-only")
+}
+
+// swapImage tests — the portable image mechanics (finding 3 of fix round
+// 2): a real target file in a temp dir, no daemon, no os.Executable. What
+// stays darwin-untestable: the true rollback line (aside succeeded, swap
+// rename failed — no injection point on darwin once the target is renamed
+// away) and the windows fact that the post-swap .old remove fails because
+// THIS process holds the renamed image.
+
+// The happy swap: the target's bytes become data, nothing lingers — the
+// temp is cleaned by the defer, the aside by the post-swap remove.
+func TestSwapImage_ReplacesTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "ccx.exe")
+	require.NoError(t, os.WriteFile(target, []byte("the old image"), 0o600))
+
+	require.NoError(t, cli.SwapImageForTest(target, []byte("the new image")))
+
+	got, err := os.ReadFile(target) //nolint:gosec // test-built temp path
+	require.NoError(t, err)
+	require.Equal(t, []byte("the new image"), got)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no .old, no temp leftover")
+	require.Equal(t, "ccx.exe", entries[0].Name())
+}
+
+// A stale .old from a PREVIOUS update round is removed before the aside
+// (fix round 2, finding 1): the end state after a successful swap is one
+// file — on darwin both removes land; on windows the CURRENT .old
+// outlives the process (the running image holds it) and the next update's
+// pre-aside remove is its cleaner.
+func TestSwapImage_CleansStaleOld(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "ccx.exe")
+	require.NoError(t, os.WriteFile(target, []byte("the old image"), 0o600))
+	require.NoError(t, os.WriteFile(target+".old", []byte("a previous round's leftover"), 0o600))
+
+	require.NoError(t, cli.SwapImageForTest(target, []byte("the new image")))
+
+	got, err := os.ReadFile(target) //nolint:gosec // test-built temp path
+	require.NoError(t, err)
+	require.Equal(t, []byte("the new image"), got)
+	require.NoFileExists(t, target+".old")
+}
+
+// A .old the pre-aside remove cannot clear (here: a non-empty directory
+// squatting on the name) fails the aside BEFORE the target moves: error
+// returned, target bytes unchanged, no temp leftover — the no-half-swap
+// rule. (An EMPTY directory would be removed by os.Remove and the swap
+// would proceed — hence the held file inside.)
+func TestSwapImage_AsideFailureKeepsTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "ccx.exe")
+	require.NoError(t, os.WriteFile(target, []byte("the old image"), 0o600))
+	squat := target + ".old"
+	require.NoError(t, os.Mkdir(squat, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(squat, "held"), []byte("x"), 0o600))
+
+	err := cli.SwapImageForTest(target, []byte("the new image"))
+
+	require.ErrorContains(t, err, "aside")
+	got, readErr := os.ReadFile(target) //nolint:gosec // test-built temp path
+	require.NoError(t, readErr)
+	require.Equal(t, []byte("the old image"), got)
+	entries, listErr := os.ReadDir(dir)
+	require.NoError(t, listErr)
+	require.Len(t, entries, 2, "the untouched target + the squatting dir — no temp file left behind")
 }
