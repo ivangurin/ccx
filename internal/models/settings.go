@@ -124,6 +124,22 @@ func (s *Settings) SetModelPin(model string, allowed []string) error {
 	return nil
 }
 
+// ClearModelPins — the modelless-provider counterpart of SetModelPin:
+// deletes the top-level model, availableModels and enforceAvailableModels
+// keys. The pin pair is ccx-owned wholesale — a leftover from the previous
+// provider would pin foreign models onto the default lineup — so a switch
+// to a provider without models DELETES it, not empties it.
+func (s *Settings) ClearModelPins() error {
+	var err error
+	for _, key := range []string{"model", "availableModels", "enforceAvailableModels"} {
+		if s.raw, err = jsonpatch.Delete(s.raw, nil, key); err != nil {
+			return fmt.Errorf("settings: dropping %s: %w", key, err)
+		}
+	}
+
+	return nil
+}
+
 // SetModelSettings writes the provider's per-model effort map —
 // modelSettings.<bare id>.effortLevel (docs: the map is keyed by the
 // canonical bare model id; a [1m]-suffixed session model matches the same

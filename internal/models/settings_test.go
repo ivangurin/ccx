@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,6 +128,40 @@ func TestSettings_SetModelPinWritesModelAndAllowlist(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.SetModelPin("m1", []string{"m1", "m2"}))
 	require.Equal(t, want, string(s.Bytes()))
+}
+
+// ClearModelPins — the modelless-provider mode: the pin pair is DELETED
+// (ccx-owned wholesale — leftovers from the previous provider die), not
+// emptied; the stale enforce lock dies with them.
+func TestSettings_ClearModelPinsDeletesKeys(t *testing.T) {
+	in := "{\n  \"model\": \"old\",\n  \"availableModels\": [\"old\"],\n  \"enforceAvailableModels\": true,\n  \"env\": {\"A\": \"1\"}\n}\n"
+
+	s, err := models.LoadSettings(writeSettings(t, in))
+	require.NoError(t, err)
+	require.NoError(t, s.ClearModelPins())
+
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(s.Bytes(), &top))
+	require.NotContains(t, top, "model")
+	require.NotContains(t, top, "availableModels")
+	require.NotContains(t, top, "enforceAvailableModels")
+	require.JSONEq(t, `{"A": "1"}`, string(top["env"]))
+}
+
+// A file that never carried the keys: the clears are no-ops, nothing appears.
+func TestSettings_ClearModelPinsOnFileWithoutKeys(t *testing.T) {
+	in := "{\n  \"env\": {\"A\": \"1\"}\n}\n"
+
+	s, err := models.LoadSettings(writeSettings(t, in))
+	require.NoError(t, err)
+	require.NoError(t, s.ClearModelPins())
+
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(s.Bytes(), &top))
+	require.NotContains(t, top, "model")
+	require.NotContains(t, top, "availableModels")
+	require.NotContains(t, top, "enforceAvailableModels")
+	require.JSONEq(t, `{"A": "1"}`, string(top["env"]))
 }
 
 func TestSettings_PatchEnvPreservesBlankLinesAndInlineBlocks(t *testing.T) {
