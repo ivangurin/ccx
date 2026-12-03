@@ -17,6 +17,14 @@ import (
 func TestServeChatStream_OnFinish(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush() // headers leave BEFORE the delay: http.Get returns, the clock starts, then the token arrives
+		}
+		// deterministic TTFT: a fast runner serves the whole in-memory stream
+		// within one clock tick (0s measured on windows CI 2026-12-04) — the
+		// first token must arrive a measurable distance after the headers
+		time.Sleep(5 * time.Millisecond)
 		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"}}]}\n\n")
 		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}]}\n\n")
 		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n")
