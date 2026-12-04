@@ -1,6 +1,9 @@
 // Modelless-provider tests: a profile without models pins nothing
 // model-related — Claude Code runs its own default lineup
 // (docs/superpowers/specs/2026-12-03-modelless-providers-design.md).
+// These sandboxes seed no state.json, so they exercise the FULL-apply arm
+// of the key-swap condition (2026-12-04 preserve spec): no current provider
+// on record ⇒ everything dies as before.
 package switcher_test
 
 import (
@@ -49,7 +52,10 @@ func newModellessDirect(t *testing.T) (*switcher.Service, *daemonRec, *suite_pro
 
 // The direct path: base_url only, NO credential var (Claude Code
 // authenticates with its own account), pin pair deleted, pinned env wiped,
-// user keys kept, state carries an empty model.
+// user keys kept, state carries an empty model. No state.json is seeded, so
+// this pins the FULL-apply arm of the 2026-12-04 key-swap condition — a
+// preserve switch (both providers modelless anthropic, current on record)
+// would keep these keys instead.
 func TestApply_Modelless_DirectPinsNothing(t *testing.T) {
 	sw, rec, sp := newModellessDirect(t)
 

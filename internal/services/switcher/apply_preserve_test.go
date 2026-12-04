@@ -158,3 +158,113 @@ func TestApply_KeySwapPreserve_BuildsEnvBlock(t *testing.T) {
 	require.JSONEq(t, `"old-model"`, string(top["model"]))
 	require.Contains(t, string(top["permissions"]), "Bash")
 }
+
+// requireFullModellessApply — today's destructive modelless semantics: the
+// pin pair and modelSettings deleted, the pinned/stale env wiped, the two
+// credential keys fresh (the target "b" values).
+func requireFullModellessApply(t *testing.T, path string) {
+	t.Helper()
+	env := settingsEnv(t, path)
+	require.Equal(t, "https://up-b", env[testBaseURLKey])
+	require.Equal(t, "tok-b", env[testCredentialKey])
+	for _, key := range switcher.PinnedKeysForTest() {
+		require.NotContains(t, env, key, key)
+	}
+	require.NotContains(t, env, "CLAUDE_CODE_SUBAGENT_MODEL")
+	require.NotContains(t, env, "ANTHROPIC_STALE_KEY")
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(readSettings(t, path)), &top))
+	require.NotContains(t, top, "model")
+	require.NotContains(t, top, "availableModels")
+	require.NotContains(t, top, "modelSettings")
+}
+
+// Every arm the preserve condition rejects lands on today's full apply —
+// silently (a corrupt/absent state is not an error). The translated-target
+// arm needs no test: applyLocked only consults preserve on the anthropic
+// branch, and the predicate returns false for a non-anthropic target.
+func TestApply_KeySwapFullApply_ConditionArms(t *testing.T) {
+	testCases := []struct {
+		name      string
+		stateJSON string
+		mutate    func(p *models.Providers)
+	}{
+		{"no state file", "", nil},
+		{"corrupt state", "{not json", nil},
+		{"empty provider key", `{"provider":""}`, nil},
+		{"current gone from providers.json", keySwapState("ghost"), nil},
+		{"translated current", keySwapState("acme"), func(p *models.Providers) {
+			p.Providers.Set("acme", &models.Profile{
+				Name:      "Acme",
+				Protocol:  models.ProtocolOpenAI,
+				BaseURL:   "https://gw",
+				AuthToken: "k",
+				Models:    []models.Model{{ID: "big", Default: true}},
+			})
+		}},
+		{"current gained models", keySwapState("a"), func(p *models.Providers) {
+			p.Providers.Get("a").Models = []models.Model{{ID: "m1", Default: true}}
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sw, rec, sp := newKeySwapSwitcher(t, tc.stateJSON, tc.mutate)
+
+			out, err := sw.Apply(context.Background(), "b", "")
+			require.NoError(t, err)
+			require.Contains(t, out, "direct")
+			requireFullModellessApply(t, sp.Config.SettingsPath())
+			require.Empty(t, rec.calls) // anthropic target: direct, no restart
+			require.Equal(t, 1, rec.stops)
+		})
+	}
+}
+
+// The one-time backup is create-once: a preserve switch must never rewrite
+// a frozen original.
+func TestApply_KeySwapPreserve_KeepsOneTimeBackup(t *testing.T) {
+	sw, _, sp := newKeySwapSwitcher(t, keySwapState("a"), nil)
+	sentinel := []byte("frozen original")
+	require.NoError(t, os.WriteFile(sp.Config.SettingsBackupPath(), sentinel, 0o600))
+
+	_, err := sw.Apply(context.Background(), "b", "")
+	require.NoError(t, err)
+
+	got, err := os.ReadFile(sp.Config.SettingsBackupPath())
+	require.NoError(t, err)
+	require.Equal(t, sentinel, got)
+}
+
+// Credential env references expand at switch time on the preserve path too
+// (the expansion happens in applyLocked, before the branch); an unset
+// variable hard-fails with settings.json untouched.
+func TestApply_KeySwapPreserve_EnvRefToken(t *testing.T) {
+	t.Run("expands before the preserve write", func(t *testing.T) {
+		sw, _, sp := newKeySwapSwitcher(t, keySwapState("a"), func(p *models.Providers) {
+			p.Providers.Get("b").AuthToken = "$CCX_TOK"
+		})
+		t.Setenv("CCX_TOK", "live-tok")
+
+		_, err := sw.Apply(context.Background(), "b", "")
+		require.NoError(t, err)
+
+		env := settingsEnv(t, sp.Config.SettingsPath())
+		require.Equal(t, "live-tok", env[testCredentialKey])
+		var top map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal([]byte(readSettings(t, sp.Config.SettingsPath())), &top))
+		require.JSONEq(t, `"old-model"`, string(top["model"]))
+	})
+
+	t.Run("unset variable fails with settings untouched", func(t *testing.T) {
+		sw, _, sp := newKeySwapSwitcher(t, keySwapState("a"), func(p *models.Providers) {
+			p.Providers.Get("b").AuthToken = "$CCX_TOK"
+		})
+		before := readSettings(t, sp.Config.SettingsPath())
+		stateBefore := readState(t, sp.Config.StatePath()) // the fixture seeds it
+
+		_, err := sw.Apply(context.Background(), "b", "")
+		require.ErrorContains(t, err, "settings.json untouched")
+		require.Equal(t, before, readSettings(t, sp.Config.SettingsPath()))
+		require.Equal(t, stateBefore, readState(t, sp.Config.StatePath()), "no side effects — state.json unchanged")
+	})
+}
