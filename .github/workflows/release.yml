@@ -65,6 +65,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # actions/checkout materializes the trigger tag as a LIGHTWEIGHT
+          # local ref pointing at the commit — %(contents) then yields the
+          # COMMIT message (v0.17.0 shipped its body that way). Re-fetching
+          # the ref rematerializes the annotated tag object.
+          git fetch --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           git tag -l "$GITHUB_REF_NAME" --format='%(contents)' > body.md
           printf '\n**Full Changelog**: https://github.com/ivangurin/ccx/compare/%s...%s\n' \
             "$(git describe --abbrev=0 --match 'v*' --exclude "$GITHUB_REF_NAME" "${GITHUB_REF_NAME}^")" \
