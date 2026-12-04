@@ -25,6 +25,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # the compare link's git describe walks to the previous tag — a
+          # shallow checkout (the default depth 1) has no parent commits and
+          # describe dies with "No names found"
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -64,11 +69,14 @@ jobs:
           printf '\n**Full Changelog**: https://github.com/ivangurin/ccx/compare/%s...%s\n' \
             "$(git describe --abbrev=0 --match 'v*' --exclude "$GITHUB_REF_NAME" "${GITHUB_REF_NAME}^")" \
             "$GITHUB_REF_NAME" >> body.md
-          gh release create "$GITHUB_REF_NAME"
-            "ccx-mac-arm64-${GITHUB_REF_NAME}.zip"
-            "ccx-mac-amd64-${GITHUB_REF_NAME}.zip"
-            "ccx-windows-arm64-${GITHUB_REF_NAME}.zip"
-            "ccx-windows-amd64-${GITHUB_REF_NAME}.zip"
+          # backslash continuations are MANDATORY: a run block splits on
+          # newlines, so without them gh release create ran asset-less and
+          # every zip name executed as a command (exit 127, v0.17.0 first try)
+          gh release create "$GITHUB_REF_NAME" \
+            "ccx-mac-arm64-${GITHUB_REF_NAME}.zip" \
+            "ccx-mac-amd64-${GITHUB_REF_NAME}.zip" \
+            "ccx-windows-arm64-${GITHUB_REF_NAME}.zip" \
+            "ccx-windows-amd64-${GITHUB_REF_NAME}.zip" \
             "SHA256SUMS.txt" --notes-file body.md
       - name: Regenerate tap formula
         env:
