@@ -246,10 +246,11 @@ func TestSettings_LoadErrors(t *testing.T) {
 // 2026-12-04: ANY switch onto an env-less compact settings.json failed with
 // "creating the env block: produced invalid JSON".
 func TestSettings_BuildEnvBlock_CompactFileGetsDefaultUnit(t *testing.T) {
+	const testBaseURLKey = "ANTHROPIC_BASE_URL" //nolint:gosec // the env VAR NAME, not a credential
 	file := []byte(`{"model":"old-model","permissions":{"allow":["Bash"]}}`)
 
 	blk, err := models.BuildEnvBlockForTest(file, map[string]string{
-		"ANTHROPIC_BASE_URL": "https://up-b",
+		testBaseURLKey: "https://up-b",
 	})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"ANTHROPIC_BASE_URL":"https://up-b"}`, string(blk))
