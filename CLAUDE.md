@@ -301,6 +301,22 @@ internal/
   itself (`protocol: anthropic`, `base_url: https://api.anthropic.com`,
   no `auth_token` — Claude Code goes direct and authenticates with its own
   account, its own header; no credential-kind knob, owner decision).
+  EXCEPTION — the anthropic key swap (2026-12-04, owner decision, spec
+  docs/superpowers/specs/2026-12-04-anthropic-key-swap-preserve-design.md):
+  anthropic → anthropic with BOTH providers modelless — the current one
+  verified from state.json against the same providers.json snapshot — is a
+  pure key swap (preserve mode): only `ANTHROPIC_BASE_URL`/
+  `ANTHROPIC_AUTH_TOKEN` move (a token-less target still drops the old
+  token; no stale sweep, no always-env, no model facts — `model`/
+  `availableModels`/`modelSettings` and every env pin survive); any
+  condition miss (no/corrupt state, unknown, translated or gained-models
+  current provider) falls back to the full destructive apply. Same-key
+  re-switch preserves too. Motivating case: several Anthropic keys as
+  several providers — hitting one key's rate limit must not act like a
+  model decision. Found live on the way: `buildEnvBlock` rendered an
+  invalid env block for a compact (indent-less) env-less settings.json —
+  `IndentOf` returns the opening `{` as the "unit" there (fixed 2026-12-04,
+  the appendEntry TrimLeft guard is the precedent).
 - **Readiness before settings.json**: switching a translated profile
   (openai/copilot/codex) restarts the daemon with `--provider`/`--port`
   (plus `--debug` when `daemon.debug` is set) and waits for `/health` —
