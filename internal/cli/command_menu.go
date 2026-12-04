@@ -88,11 +88,17 @@ func menuStages(providers *models.Providers, defProfile int) tui.NextStage {
 	}
 }
 
-// profileMenuItems — profile menu entries in file order.
+// profileMenuItems — profile menu entries in file order: the name only (the
+// key is the fallback when no name is set) — the id never rides the row, the
+// filter matches names.
 func profileMenuItems(providers *models.Providers) []tui.Item {
 	items := make([]tui.Item, 0, providers.Providers.Len())
 	for _, key := range providers.Providers.Keys {
-		items = append(items, tui.Item{Label: key, Detail: providers.Providers.Get(key).Name})
+		label := providers.Providers.Get(key).Name
+		if label == "" {
+			label = key
+		}
+		items = append(items, tui.Item{Label: label})
 	}
 
 	return items

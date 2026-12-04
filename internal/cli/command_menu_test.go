@@ -44,6 +44,27 @@ func TestMenuStages_EndsAfterModelLevel(t *testing.T) {
 	require.False(t, ok, "the chain must end after provider+model")
 }
 
+func TestMenuStages_ProviderRowsShowNameOnly(t *testing.T) {
+	p := &models.Providers{}
+	p.Providers.Set("withmodels", &models.Profile{Name: "Has models", Protocol: models.ProtocolAnthropic})
+	p.Providers.Set("bare", &models.Profile{Protocol: models.ProtocolAnthropic})
+	p.Providers.Set("spaces", &models.Profile{Name: "  ", Protocol: models.ProtocolAnthropic})
+	p.Providers.Set("dup", &models.Profile{Name: "Has models", Protocol: models.ProtocolAnthropic})
+
+	next := cli.MenuStagesForTest(p, 0)
+	stage, ok := next(nil)
+	require.True(t, ok)
+
+	items := stage.Items
+	require.Len(t, items, 4)
+	require.Equal(t, "Has models", items[0].Label, "the name rides the row")
+	require.Empty(t, items[0].Detail)
+	require.Equal(t, "bare", items[1].Label, "empty name → key fallback")
+	require.Empty(t, items[1].Detail)
+	require.Equal(t, "  ", items[2].Label, "whitespace name is verbatim — no trim, no fallback")
+	require.Equal(t, "Has models", items[3].Label, "duplicate names both render — no dedup")
+}
+
 func TestMenuStages_ProfileWithoutModelsEndsChain(t *testing.T) {
 	next := cli.MenuStagesForTest(menuTestProviders(), 0)
 
