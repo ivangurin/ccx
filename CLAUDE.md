@@ -98,7 +98,11 @@ compare link's `git describe` needs `fetch-depth: 0` on checkout (shallow:
 remote's tag state from the runner's unwrapping. Because the workflow's
 printf appends the `**Full Changelog**` line, release-tag messages must NOT
 carry a compare link themselves (v0.17.0's message does; from v0.18.0 on,
-leave it out). `gh release edit` has no `--quiet` flag.
+leave it out) — nor the version header line (the release title carries it)
+nor CI/test-internal facts; the section headers take a colon (`Added:` /
+`Changed:` / `Fixed:` — the v0.16.0 house style; v0.17.0 shipped bare
+headers and a version line and was hand-edited to match). `gh release edit`
+has no `--quiet` flag.
 
 ## Architecture
 
