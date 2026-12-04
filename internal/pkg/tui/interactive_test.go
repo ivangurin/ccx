@@ -75,6 +75,45 @@ func TestSession_EnterDescendsInPlace(t *testing.T) {
 	require.Len(t, tui.LevelsForTest(s), 2)
 }
 
+func TestSession_EnterResolvesDuplicateRowsPositionally(t *testing.T) {
+	var buf bytes.Buffer
+	s := tui.NewSessionForTest(&buf)
+	// three rows, first and third EQUAL by value — provider rows carry the
+	// name only, so duplicate names make equal rows; Enter on the third must
+	// resolve positionally (the pre-fix confirm scanned by item equality and
+	// landed on the first namesake)
+	tui.PushForTest(s, tui.Stage{Header: "dup", Items: []tui.Item{{Label: "x"}, {Label: "y"}, {Label: "x"}}})
+	tui.SetTopCursorForTest(s, 2)
+
+	var got []int
+	_, _, _ = tui.HandleKeyForTest(s, []byte("\r"), func(chosen []int) (tui.Stage, bool) {
+		got = chosen
+
+		return tui.Stage{}, false
+	})
+
+	require.Equal(t, []int{2}, got, "Enter on the third row must resolve positionally, not by value")
+}
+
+func TestSession_EnterResolvesDuplicateRowsUnderFilter(t *testing.T) {
+	// the same collision behind the filter: query "x" leaves two equal rows
+	// with the cursor on the second of them — the original index is 2
+	var buf bytes.Buffer
+	s := tui.NewSessionForTest(&buf)
+	tui.PushForTest(s, tui.Stage{Header: "dup", Items: []tui.Item{{Label: "x"}, {Label: "y"}, {Label: "x"}}})
+	tui.SetTopQueryForTest(s, "x")
+	tui.SetTopCursorForTest(s, 1)
+
+	var got []int
+	_, _, _ = tui.HandleKeyForTest(s, []byte("\r"), func(chosen []int) (tui.Stage, bool) {
+		got = chosen
+
+		return tui.Stage{}, false
+	})
+
+	require.Equal(t, []int{2}, got)
+}
+
 func TestSession_EscReturnsToProviders(t *testing.T) {
 	var buf bytes.Buffer
 	s := tui.NewSessionForTest(&buf)

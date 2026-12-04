@@ -247,6 +247,19 @@ internal/
   order fable → opus → sonnet → haiku — an adviser model with no role flag
   and a provider with no adviser model both leave `advisorModel` untouched
   (the key is NOT ccx-owned, unlike modelSettings).
+- **Provider menu rows are name-only** (owner decision 2026-12-04, spec
+  docs/superpowers/specs/2026-12-04-provider-menu-name-only-design.md):
+  `profileMenuItems` renders `Profile.Name` as the row — the key is the
+  fallback when the name is EMPTY only (empty-string check, verbatim, no
+  trim — mirrors the models' label semantics), the id never rides the row
+  (the key stays on the model-stage header "Choose a model · <key>", in
+  `ccx list` and `ccx status`), and the menu filter matches names. The
+  duplicate-names hazard this exposed is fixed in the tui, not the builder:
+  `tui.confirm` resolves the cursor POSITIONALLY through
+  `filterIndexes(top.items, top.query)` — the old equality scan over
+  `top.items` landed Enter on the FIRST row equal to the chosen one, so two
+  providers (or models — pre-existing hazard) sharing a display name made
+  the second unreachable. Rows must never be resolved by value.
 - **Modelless providers** (owner decision 2026-12-03, spec
   docs/superpowers/specs/2026-12-03-modelless-providers-design.md): a
   provider may carry NO `models` at all — the switch then pins nothing

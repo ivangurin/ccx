@@ -19,18 +19,38 @@ type Item struct {
 
 // Filter selects items by substring (case-insensitive, over Label and Detail).
 func Filter(items []Item, query string) []Item {
-	if query == "" {
-		return items
-	}
-	q := strings.ToLower(query)
-	out := make([]Item, 0, len(items))
-	for _, it := range items {
-		if strings.Contains(strings.ToLower(it.Label), q) || strings.Contains(strings.ToLower(it.Detail), q) {
-			out = append(out, it)
-		}
+	idxs := filterIndexes(items, query)
+	out := make([]Item, 0, len(idxs))
+	for _, i := range idxs {
+		out = append(out, items[i])
 	}
 
 	return out
+}
+
+// filterIndexes — the ORIGINAL indices of the items matching the query
+// (case-insensitive substring over Label and Detail); no query — every
+// index. Confirm resolves the cursor through these: rows are no longer
+// unique by construction (provider rows carry the name only), so resolving
+// a chosen row by item equality would land Enter on the first namesake.
+func filterIndexes(items []Item, query string) []int {
+	if query == "" {
+		idxs := make([]int, len(items))
+		for i := range idxs {
+			idxs[i] = i
+		}
+
+		return idxs
+	}
+	q := strings.ToLower(query)
+	idxs := make([]int, 0, len(items))
+	for i, it := range items {
+		if strings.Contains(strings.ToLower(it.Label), q) || strings.Contains(strings.ToLower(it.Detail), q) {
+			idxs = append(idxs, i)
+		}
+	}
+
+	return idxs
 }
 
 // FallbackSelect — numbered selection without a TUI: enter a number, empty = default.

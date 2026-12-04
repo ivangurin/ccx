@@ -38,7 +38,7 @@
 - Consumes: `cli.MenuStagesForTest(providers *models.Providers, defProfile int) tui.NextStage` (export_test.go seam, existing), `tui.Item{Label, Detail}`.
 - Produces: `profileMenuItems(providers *models.Providers) []tui.Item` — same signature as today; rows are `Item{Label: name-or-key}` with empty `Detail`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `internal/cli/command_menu_test.go`:
 
@@ -65,16 +65,16 @@ func TestMenuStages_ProviderRowsShowNameOnly(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `go test ./internal/cli/ -run TestMenuStages_ProviderRowsShowNameOnly -count=1`
 Expected: FAIL — `items[0].Label` is `"withmodels"` (the key) and `items[0].Detail` is `"Has models"`.
 
-- [ ] **Step 3: Implement name-only rows in `profileMenuItems` (`internal/cli/command_menu.go:91-99`)**
+- [x] **Step 3: Implement name-only rows in `profileMenuItems` (`internal/cli/command_menu.go:91-99`)**
 
 Replace the loop body: `label := providers.Providers.Get(key).Name`; `if label == "" { label = key }`; append `tui.Item{Label: label}` (no Detail). Update the doc comment to mirror `modelMenuItems`'s wording ("the label only (the id is the fallback when no label is set) — the id never rides the row, the filter matches names").
 
-- [ ] **Step 4: Run the package tests, then the full suite**
+- [x] **Step 4: Run the package tests, then the full suite**
 
 Run: `go test ./internal/cli/ -count=1`
 Expected: PASS (including the existing `TestMenuStages_EndsAfterModelLevel`, which pins the model stage header "Choose a model · withmodels" — the key stays visible there).
@@ -82,7 +82,7 @@ Expected: PASS (including the existing `TestMenuStages_EndsAfterModelLevel`, whi
 Run: `make test`
 Expected: PASS, coverage ≥ 80%.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/cli/command_menu.go internal/cli/command_menu_test.go docs/superpowers/specs/2026-12-04-provider-menu-name-only-design.md docs/superpowers/plans/2026-12-04-provider-menu-name-only.md

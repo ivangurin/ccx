@@ -56,25 +56,17 @@ func (s *session) cancel() (bool, []int, error) {
 }
 
 // confirm — Enter: record the choice and descend to the next level, or
-// finish when the builder has no next level (ok=false).
+// finish when the builder has no next level (ok=false). The choice resolves
+// POSITIONALLY through the filter's index map: rows are no longer unique by
+// construction (provider rows carry the name only), and an equality scan
+// would silently land Enter on the first namesake.
 func (s *session) confirm(next NextStage) (bool, []int, error) {
 	top := s.top()
-	visible := Filter(top.items, top.query)
-	if len(visible) == 0 {
+	idxs := filterIndexes(top.items, top.query)
+	if len(idxs) == 0 {
 		return false, nil, nil
 	}
-	chosenItem := visible[top.cursor]
-	idx := -1
-	for i, it := range top.items {
-		if it == chosenItem {
-			idx = i
-
-			break
-		}
-	}
-	if idx < 0 {
-		return true, nil, errCancelled
-	}
+	idx := idxs[top.cursor]
 	top.chosen = idx
 
 	path := make([]int, len(s.levels))
