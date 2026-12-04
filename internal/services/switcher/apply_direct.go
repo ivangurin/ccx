@@ -10,16 +10,27 @@ import (
 // applyDirect — a direct anthropic profile: upstream URL + credential into
 // settings.json, then a best-effort stop of the daemon (it is not needed
 // anymore; a failure to stop must not fail the already-committed switch).
+// preserve: a pure key swap between two modelless anthropic providers —
+// only the credential keys move (applyDirectPreserve), nothing else in the
+// file changes.
 func (s *Service) applyDirect(
 	ctx context.Context,
 	profile *models.Profile,
 	profileKey string,
 	model *models.Model,
+	preserve bool,
 ) (string, error) {
-	env, err := directEnv(profile, model)
-	if err != nil {
-		return "", fmt.Errorf("%s — settings.json untouched, you stay on the previous provider", err)
+	if profile.BaseURL == "" {
+		return "", fmt.Errorf(
+			"ccx: provider %s has no base_url — add it to providers.json"+
+				" — settings.json untouched, you stay on the previous provider", profile.Name,
+		)
 	}
+	if preserve {
+		return s.applyDirectPreserve(ctx, profile, profileKey)
+	}
+
+	env := directEnv(profile, model)
 
 	mid := modelID(model)
 	if err := s.writeSettings(env, mid, profile); err != nil {
@@ -43,17 +54,15 @@ func (s *Service) applyDirect(
 // directEnv — the env block for a direct anthropic profile: the upstream
 // URL, its credential (auth_token — the only credential field; an empty one
 // writes no credential var — Claude Code authenticates with its own
-// account) and the model pinning (nil model — modelless: no pins).
-func directEnv(profile *models.Profile, model *models.Model) (map[string]string, error) {
-	if profile.BaseURL == "" {
-		return nil, fmt.Errorf("ccx: provider %s has no base_url — add it to providers.json", profile.Name)
-	}
+// account) and the model pinning (nil model — modelless: no pins). The
+// base_url check lives in applyDirect, ahead of the preserve branch.
+func directEnv(profile *models.Profile, model *models.Model) map[string]string {
 	env := map[string]string{}
-	env["ANTHROPIC_BASE_URL"] = profile.BaseURL
+	env[baseURLEnvKey] = profile.BaseURL
 	if profile.AuthToken != "" {
-		env["ANTHROPIC_AUTH_TOKEN"] = profile.AuthToken
+		env[credentialEnvKey] = profile.AuthToken
 	}
 	pinModel(env, profile, model)
 
-	return env, nil
+	return env
 }

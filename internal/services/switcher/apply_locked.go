@@ -57,9 +57,13 @@ func (s *Service) applyLocked(ctx context.Context, profileKey, modelArg string) 
 
 	// An anthropic passthrough goes direct: the upstream speaks the native
 	// protocol, so there is nothing to prepare (the anthropic translator's
-	// Ready is trivial) — running the daemon would only add a hop.
+	// Ready is trivial) — running the daemon would only add a hop. A pure
+	// key swap between two modelless anthropic providers preserves every
+	// non-credential setting instead (the flag self-guards on the target's
+	// protocol, so the translated path below can never see it true).
+	preserve := s.keySwapPreserve(providers, profile)
 	if profile.Protocol == models.ProtocolAnthropic {
-		return s.applyDirect(ctx, profile, profileKey, model)
+		return s.applyDirect(ctx, profile, profileKey, model, preserve)
 	}
 
 	// Invariant: the restarted daemon is ready BEFORE the settings.json edit.
