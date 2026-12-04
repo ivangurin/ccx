@@ -81,6 +81,24 @@ link at the bottom of the body. Publishing: `gh release edit <tag>
 --title <tag> --notes-file <file>` — the body file goes to a temp dir,
 and after the edit verify the assets are still attached (edit touches
 only title/body, but verify anyway — releases are outward-facing).
+The workflow's create step is gotcha-heavy (all verified live, v0.17.0,
+2026-12-04): multi-line `gh release create` args need `\` continuations —
+a YAML run block splits on newlines, so without them gh creates the release
+ASSET-LESS and every zip name executes as a command (exit 127); the pushed
+tag itself is fine, but actions/checkout materializes the TRIGGER tag as a
+LIGHTWEIGHT local ref pointing at the commit — `git tag -l
+--format='%(contents)'` then yields the COMMIT message, so the step
+re-fetches the ref (`git fetch --force origin
++refs/tags/<tag>:refs/tags/<tag>`) to rematerialize the annotated tag
+object (v0.17.0 shipped a commit-message body and was hand-edited); the
+compare link's `git describe` needs `fetch-depth: 0` on checkout (shallow:
+"No names found", and the failure is silent — command substitution under
+`bash -e` does not abort the step). A fresh-clone probe
+(`git clone` + `cat-file -t` + `%(contents)`) is the way to tell the
+remote's tag state from the runner's unwrapping. Because the workflow's
+printf appends the `**Full Changelog**` line, release-tag messages must NOT
+carry a compare link themselves (v0.17.0's message does; from v0.18.0 on,
+leave it out). `gh release edit` has no `--quiet` flag.
 
 ## Architecture
 
