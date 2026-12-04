@@ -213,11 +213,16 @@ func (s *Settings) Bytes() []byte {
 }
 
 // buildEnvBlock renders a brand-new env block in the file's own style: the
-// indent unit is taken from the top level, entries sit one unit deeper.
+// indent unit is taken from the top level, entries sit one unit deeper. The
+// unit is only an indent when it is ALL spaces/tabs: IndentOf scans back to
+// the line start without checking the characters, so on a compact
+// (indent-less) file it returns the '{' before the first key — unit="{" used
+// to render a {{-prefixed block that the patcher's json.Valid gate rejects
+// (the same quirk appendEntry's TrimLeft guard works around — set.go).
 func buildEnvBlock(file []byte, fresh map[string]string) ([]byte, error) {
 	unit := "  "
 	if top, err := jsonpatch.ObjectAt(file); err == nil && len(top.Entries) > 0 {
-		if u := jsonpatch.IndentOf(file, top.Entries[0].KeyStart); u != "" {
+		if u := jsonpatch.IndentOf(file, top.Entries[0].KeyStart); u != "" && strings.TrimLeft(u, " \t") == "" {
 			unit = u
 		}
 	}

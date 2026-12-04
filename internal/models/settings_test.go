@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ivangurin/ccx/internal/models"
+	"github.com/ivangurin/ccx/internal/pkg/jsonpatch"
 	"github.com/stretchr/testify/require"
 )
 
@@ -235,4 +236,36 @@ func TestSettings_LoadErrors(t *testing.T) {
 
 	_, err = models.LoadSettings(filepath.Join(t.TempDir(), "missing.json"))
 	require.Error(t, err)
+}
+
+// buildEnvBlock renders a brand-new env block in the FILE's own style — and
+// a compact (indent-less) file has no style: IndentOf before the first key
+// returns the opening '{' as its "indent" (the same quirk appendEntry's
+// TrimLeft guard works around — set.go), and a unit of "{" rendered a
+// {{-prefixed block that the patcher's json.Valid gate rejects. Found live
+// 2026-12-04: ANY switch onto an env-less compact settings.json failed with
+// "creating the env block: produced invalid JSON".
+func TestSettings_BuildEnvBlock_CompactFileGetsDefaultUnit(t *testing.T) {
+	file := []byte(`{"model":"old-model","permissions":{"allow":["Bash"]}}`)
+
+	blk, err := models.BuildEnvBlockForTest(file, map[string]string{
+		"ANTHROPIC_BASE_URL": "https://up-b",
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"ANTHROPIC_BASE_URL":"https://up-b"}`, string(blk))
+
+	// the block must slot into the file into a VALID document — the failure
+	// mode was invalid JSON, so assert at the patch level
+	out, err := jsonpatch.Set(file, nil, "env", blk)
+	require.NoError(t, err)
+	require.True(t, json.Valid(out))
+}
+
+// The pretty-file style passthrough: the unit is the top level's own indent.
+func TestSettings_BuildEnvBlock_PrettyFileFollowsIndent(t *testing.T) {
+	file := []byte("{\n  \"model\": \"x\"\n}")
+
+	blk, err := models.BuildEnvBlockForTest(file, map[string]string{"A": "1"})
+	require.NoError(t, err)
+	require.JSONEq(t, "{\n    \"A\": \"1\"\n  }", string(blk))
 }
