@@ -23,10 +23,13 @@ the daemon for you. No separate router, Docker container, or Node.js sidecar.
   Messages API into OpenAI chat/completions, the GitHub Copilot API or the
   ChatGPT Responses API. Anthropic-compatible providers are passed through
   untouched — no translation needed.
-- **Careful with your setup.** A switch edits only the env block and the model
-  pin in Claude Code's `settings.json`; key order, indentation and your own
-  variables survive byte-for-byte. If anything goes wrong mid-switch, the file
-  is left alone and you stay on the previous provider.
+- **Careful with your setup.** A switch edits only model-related keys in
+  Claude Code's `settings.json` — the env block, the model pin,
+  `availableModels`, `modelSettings` and (with an `adviser`-flagged model)
+  `advisorModel`; key order, your own blocks and values survive untouched,
+  and whitespace is normalized to a 2-space indent with a trailing newline.
+  If anything goes wrong mid-switch, the file is left alone and you stay on
+  the previous provider.
 - **No third-party relay.** ccx runs locally and sends requests directly to
   the selected provider. For OpenAI-compatible providers, the daemon forwards
   the token supplied by Claude Code rather than maintaining its own credential.
@@ -37,7 +40,7 @@ the daemon for you. No separate router, Docker container, or Node.js sidecar.
 
 | Protocol | Connects to | Authentication |
 |---|---|---|
-| `anthropic` | Anthropic-compatible APIs (z.ai, …), directly | API key or token |
+| `anthropic` | Anthropic-compatible APIs (z.ai, …), directly | API key/token — or none, your own Anthropic account |
 | `openai` | OpenAI-compatible Chat Completions APIs, including corporate gateways | API key or token |
 | `copilot` | GitHub Copilot | `ccx auth <provider>` |
 | `codex` | ChatGPT/Codex (subscription) | `ccx auth <provider>` |
@@ -45,6 +48,12 @@ the daemon for you. No separate router, Docker container, or Node.js sidecar.
 <details>
 <summary>Provider notes</summary>
 
+- **anthropic** — with a token: ccx writes it into settings.json on switch.
+  Token-less and modelless — the plain Anthropic account (e.g.
+  `base_url: https://api.anthropic.com`): Claude Code goes direct and
+  authenticates with its own account. Several Anthropic keys can sit as
+  several token-bearing modelless providers; switching between two of those
+  swaps only the endpoint/token — every other settings.json entry survives.
 - **copilot** — authenticate once with `ccx auth <key>` (GitHub OAuth device
   flow); ccx caches and refreshes the token after that.
 - **codex** — authenticate once with `ccx auth <key>` (ChatGPT OAuth: the
@@ -253,10 +262,10 @@ root with `CCX_HOME` instead.
 | `protocol` | string | **yes** | — | `anthropic` / `openai` / `copilot` / `codex` |
 | `name` | string | no | — | display name (menus, `ccx list`) |
 | `base_url` | string | for `anthropic` / `openai` | — | upstream URL; `copilot` / `codex` have fixed endpoints and don't use it |
-| `auth_token` | string | for `anthropic` / `openai` | — | the credential — the only one; sent upstream as `Authorization: Bearer`, written to settings.json on switch; may be a whole-value env reference `$NAME` / `${NAME}`; for `copilot` / `codex` any placeholder works (they own the real one) |
+| `auth_token` | string | for `openai`; optional for `anthropic` | — | the credential — the only one; sent upstream as `Authorization: Bearer`, written to settings.json on switch; may be a whole-value env reference `$NAME` / `${NAME}`; an `anthropic` provider without it writes no credential — Claude Code authenticates with its own account; for `copilot` / `codex` any placeholder works (they own the real one) |
 | `disable_nonessential_traffic` | bool | no | `false` | pins `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in settings.json on switch; false/absent → the var is wiped (the key is ccx-owned — a manual value or a leftover from an older ccx dies) |
 | `experimental_agent_teams` | bool | no | `false` | pins `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` on switch; false/absent → the var is wiped |
-| `models` | list | **yes** | — | the provider's models (see below) |
+| `models` | list | no | — | the provider's models (see below); a provider may carry none at all — a modelless provider: the switch pins nothing model-related, the menu and `ccx use <key>` switch directly, `ccx list` prints "(no models — Claude Code defaults)" |
 
 **Model** — `label` is what menus and `ccx list` show, `id` is what
 `ccx use <provider> <model>` accepts (exact match):
@@ -283,7 +292,7 @@ the daemon with these parameters:
 ## What ccx does with your settings.json
 
 Of Claude Code's home (`~/.claude`) only `settings.json` is ever touched —
-edited in place, never moved or reformatted (`CCX_SETTINGS` points it
+edited in place, never moved or re-sorted (`CCX_SETTINGS` points it
 elsewhere). A switch changes exactly this:
 
 - **The env block.** `ANTHROPIC_BASE_URL` + the credential (or the upstream
@@ -372,7 +381,11 @@ involved.
   streams — an accepted trade-off of the restart-based switching semantics.
 - **anthropic goes direct.** The upstream `base_url` and credential are
   written straight into `settings.json`, and the unused daemon is stopped
-  (best-effort).
+  (best-effort). A pure key swap between two modelless `anthropic` providers
+  (e.g. several Anthropic keys as several providers) changes only
+  `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` — model pins and every other
+  setting survive; any other switch applies the full replacement described
+  above.
 - **Who holds which credential:** for `openai` the token is pass-through —
   settings.json gets the provider's own token, Claude Code sends it with
   every request, and the daemon forwards it upstream unchanged, holding no
@@ -421,7 +434,7 @@ involved.
 | `ccx edit` | open providers.json in `$EDITOR` (alias: `ccx -e`) |
 | `ccx list` | providers and models — model rows show their labels (alias: `ccx -l`) |
 | `ccx status` | active provider/model and daemon health (alias: `ccx -s`) |
-| `ccx test [--provider <key>]` | validate configuration and probe models with real requests through temporary daemons; usage charges may apply |
+| `ccx test [--provider <key> | -p <key>]` | validate configuration and probe models with real requests through temporary daemons; usage charges may apply |
 | `ccx use <provider> [model]` | switch (alias: `ccx <provider> [model]`) |
 | `ccx serve [--daemon] [--debug] --provider <key> [--port N]` | run the daemon in the foreground (`--debug`: debug-level logging — the format stays env-driven — and request dumps into the unified daemon log as `kind=reqdump` lines) |
 | `ccx stop` | stop the daemon |
